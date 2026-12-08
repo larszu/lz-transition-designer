@@ -1,0 +1,38 @@
+name: Build and test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  dsp-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DLZ_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel 2
+      - run: ctest --test-dir build --output-on-failure
+      - run: mkdir -p Examples && ./build/lz_dsp_tests Examples
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LZ-Transition-Designer-WAV-examples
+          path: Examples/*.wav
+          if-no-files-found: error
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release --parallel 2
+      - run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LZ-Transition-Designer-${{ matrix.os }}-unsigned
+          path: build/LZTransitionDesigner_artefacts/Release/
+          if-no-files-found: error

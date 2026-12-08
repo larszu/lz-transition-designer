@@ -1,0 +1,22 @@
+261.684 Hz confidence 0.999833
+PASS C4 detection
+PASS C to G, nearest octave
+Shifted: 195.902 Hz
+PASS same duration
+PASS pitch shifted to G3
+PASS white noise rejected
+Sweep end estimate 219.488 Hz
+PASS rising glissando end detection
+Pad root 7 confidence 0.283066
+PASS G minor synthesized pad root
+PASS crossfade duration
+PASS finite, no clipping
+PASS riser duration
+PASS import tuning duration
+
+CLI WAV smoke test (Linux):
+End: C4 / 261.684 Hz / confidence 0.999833
+Pad root candidate: C4 / margin 0.926116
+End: G3 / 195.902 Hz / confidence 0.999568
+Pad root candidate: G4 / margin 0.934777
+CLI tune and automatic pad-match export succeeded.
