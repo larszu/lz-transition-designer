@@ -158,13 +158,20 @@ def music_tracks(timeline, wanted):
 
 # ---------------------------------------------------------------- audio extraction
 def source_seconds(item, clip_fps):
+    """Seconds into the source file where the item starts.
+
+    GetSourceStartTime() includes the file's start timecode (BWF), so it is only used
+    after subtracting it; GetSourceStartFrame() counts from the file start."""
+    frame_based = item.GetSourceStartFrame() / clip_fps
     try:
-        t = item.GetSourceStartTime()
-        if t is not None and t >= 0:
-            return float(t)
+        mpi = item.GetMediaPoolItem()
+        tc = str(mpi.GetClipProperty("Start TC") or "")
+        t = float(item.GetSourceStartTime()) - tc_to_frames(tc, clip_fps) / clip_fps
+        if abs(t - frame_based) < 1.0 / clip_fps:
+            return t  # subframe precise
     except Exception:
         pass
-    return item.GetSourceStartFrame() / clip_fps
+    return frame_based
 
 
 def clip_fps_of(mpi, fallback):
@@ -345,6 +352,112 @@ def generate(opts, log=print):
     return placed
 
 
+NOTES = {"C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5, "F#": 6, "G": 7, "G#": 8, "A": 9, "A#": 10, "H": 11, "B": 11}
+
+
+def tune_items(opts, log=print):
+    """Retunes existing audio clips so that the tone they land on becomes the target note.
+
+    Uses the clip's Pitch setting in the inspector (non-destructive, duration unchanged)."""
+    resolve = get_resolve()
+    project = resolve.GetProjectManager().GetCurrentProject()
+    timeline = project.GetCurrentTimeline() if project else None
+    if not timeline:
+        raise RuntimeError("Keine Timeline geöffnet")
+    cli, ffmpeg = find_tool("lz_transition", "LZT_CLI"), find_tool("ffmpeg", "LZT_FFMPEG")
+    if not cli or not ffmpeg:
+        raise RuntimeError("lz_transition oder ffmpeg fehlt")
+    target = opts.get("target", "G")
+    if target not in NOTES:
+        raise RuntimeError("Zielton unbekannt: %s" % target)
+    fps = frame_rate(timeline)
+    if opts.get("items"):
+        items = [i for i in timeline.GetItemsByUniqueIds(opts["items"]) if i]
+    else:
+        items = [i for i in (timeline.GetSelectedClips() or []) if i.GetType() == "audio" or i.GetTrackTypeAndIndex()[0] == "audio"]
+    if not items:
+        raise RuntimeError("Keinen Audioclip ausgewählt")
+    tmp = tempfile.mkdtemp(prefix="lzt_")
+    changed = []
+    try:
+        for item in items:
+            mpi = item.GetMediaPoolItem()
+            path = mpi.GetClipProperty("File Path") if mpi else ""
+            if not path or not os.path.isfile(path):
+                log("%s: keine Quelldatei" % item.GetName())
+                continue
+            seconds = (item.GetEnd() - item.GetStart()) / fps
+            pcm = decode(ffmpeg, path, source_seconds(item, clip_fps_of(mpi, fps)), seconds)
+            wav = os.path.join(tmp, "clip.wav")
+            write_float_wav(wav, pcm)
+            res = subprocess.run([cli, "landing", wav, target], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            try:
+                info = json.loads(res.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                info = {"ok": False}
+            if not info.get("ok"):
+                log("%s: kein klarer Ton am Ende – unverändert" % item.GetName())
+                continue
+            shift = float(info["shift"])
+            semis = int(round(shift))
+            cents = int(round((shift - semis) * 100))
+            method = opts.get("method") or ("varispeed" if info["hz"] < 70 else "resolve")
+            if opts.get("dry"):
+                log("%s: landet auf %s (%.1f Hz) → %+.2f Halbtöne = %s (%s)" % (item.GetName(), info["note"], info["hz"], shift, target, method))
+                continue
+            if method == "resolve":
+                ok = item.SetProperties({"AudioPitchEnabled": True, "AudioPitchSemiTones": semis, "AudioPitchCents": cents})
+                log("%s: landet auf %s (%.1f Hz) → Pitch %+d Halbton %+d Cent = %s%s" % (
+                    item.GetName(), info["note"], info["hz"], semis, cents, target, "" if ok else "  (Setzen fehlgeschlagen)"))
+                if ok:
+                    changed.append(item.GetUniqueId())
+                continue
+            # Resolve's clip pitch leaves deep sub tones in place: render a tape-style copy instead.
+            outdir = os.path.join(os.path.expanduser("~"), "Documents", TITLE, project.GetName())
+            os.makedirs(outdir, exist_ok=True)
+            base = os.path.splitext(os.path.basename(path))[0]
+            out = os.path.join(outdir, "%s%s_auf_%s.wav" % (PREFIX, base, target.replace("#", "is")))
+            if os.path.exists(out):
+                out = out[:-4] + "_%d.wav" % int(time.time())
+            res = subprocess.run([cli, "retune", wav, "%.4f" % shift, out, "--varispeed", "--fps", repr(fps)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            try:
+                rinfo = json.loads(res.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+            except (ValueError, IndexError):
+                rinfo = {"ok": False}
+            if not rinfo.get("ok"):
+                log("%s: Umrechnen fehlgeschlagen" % item.GetName())
+                continue
+            track = item.GetTrackTypeAndIndex()[1]
+            end = item.GetEnd()
+            frames = int(round(rinfo["seconds"] * fps))
+            props = item.GetProperties() or {}
+            fades = item.GetFades() if hasattr(item, "GetFades") else None
+            media_pool = project.GetMediaPool()
+            media_pool.SetCurrentFolder(lz_bin(media_pool))
+            clips = media_pool.ImportMedia([out]) or []
+            if not clips:
+                log("%s: Import fehlgeschlagen" % item.GetName())
+                continue
+            name = item.GetName()
+            timeline.DeleteClips([item], False)
+            placed = media_pool.AppendToTimeline([{"mediaPoolItem": clips[0], "mediaType": 2, "trackIndex": track,
+                                                   "recordFrame": end - frames}]) or []
+            if not placed:
+                log("%s: Platzieren fehlgeschlagen – Original mit Bearbeiten › Rückgängig zurückholen" % name)
+                continue
+            new = placed[0]
+            new.SetProperties({k: props[k] for k in ("AudioVolume", "AudioPan") if k in props})
+            if fades:
+                new.SetFades(fades)
+            new.SetClipColor("Orange")
+            log("%s: landet auf %s (%.1f Hz) → Varispeed %+.2f Halbtöne = %s, %.2f s statt %.2f s, Ende bleibt auf %s" % (
+                name, info["note"], info["hz"], shift, target, rinfo["seconds"], seconds, frames_to_tc(end, fps)))
+            changed.append(new.GetUniqueId())
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return changed
+
+
 def frames_to_tc(frames, fps):
     nominal = int(round(fps))
     f = int(frames)
@@ -355,7 +468,7 @@ def frames_to_tc(frames, fps):
 def run_ui():
     ui = fusion.UIManager  # noqa: F821 – provided by Resolve
     disp = bmd.UIDispatcher(ui)  # noqa: F821
-    win = disp.AddWindow({"WindowTitle": TITLE, "ID": "LZT", "Geometry": [200, 200, 560, 620]}, ui.VGroup({"Spacing": 6}, [
+    win = disp.AddWindow({"WindowTitle": TITLE, "ID": "LZT", "Geometry": [200, 200, 560, 720]}, ui.VGroup({"Spacing": 6}, [
         ui.Label({"Text": "<b>LZ / Transition Designer</b> – Effekt passend zur Musik am Schnitt", "WordWrap": True}),
         ui.HGroup([ui.Label({"Text": "Typ", "Weight": 0.3}), ui.ComboBox({"ID": "Type"})]),
         ui.HGroup([ui.Label({"Text": "Länge (s)", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "Dur", "Minimum": 0.25, "Maximum": 30, "Value": 3, "SingleStep": 0.25})]),
@@ -363,6 +476,8 @@ def run_ui():
         ui.HGroup([ui.Label({"Text": "Musikspuren", "Weight": 0.3}), ui.LineEdit({"ID": "Tracks", "PlaceholderText": "leer = alle, sonst z. B. 2,3"})]),
         ui.HGroup([ui.CheckBox({"ID": "Snap", "Text": "Länge auf Beats", "Checked": True}), ui.CheckBox({"ID": "Pad", "Text": "Pad danach"})]),
         ui.HGroup([ui.Button({"ID": "Go", "Text": "Erzeugen und platzieren"}), ui.Button({"ID": "Var", "Text": "Neue Variante"})]),
+        ui.Label({"Text": "<b>Vorhandene Clips stimmen</b> – ausgewählte Audioclips landen auf dem Zielton", "WordWrap": True}),
+        ui.HGroup([ui.Label({"Text": "Zielton", "Weight": 0.3}), ui.ComboBox({"ID": "Target"}), ui.Button({"ID": "Tune", "Text": "Ausgewählte stimmen"})]),
         ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 2}),
     ]))
     itm = win.GetItems()
@@ -370,6 +485,9 @@ def run_ui():
         itm["Type"].AddItem(label)
     for _, label in SCOPES:
         itm["Scope"].AddItem(label)
+    for n in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "H"]:
+        itm["Target"].AddItem(n)
+    itm["Target"].CurrentIndex = 7
     state = {"seed": 42}
 
     def log(msg):
@@ -394,6 +512,14 @@ def run_ui():
         state["seed"] += 1
         run(ev)
 
+    def tune(_=None):
+        itm["Log"].PlainText = ""
+        try:
+            tune_items({"target": itm["Target"].CurrentText}, log)
+        except Exception as e:
+            log("Fehler: %s" % e)
+
+    win.On.Tune.Clicked = tune
     win.On.LZT.Close = lambda ev: disp.ExitLoop()
     win.On.Go.Clicked = run
     win.On.Var.Clicked = variant
@@ -407,4 +533,4 @@ if __name__ == "__main__" or "fusion" in globals():
         run_ui()
     else:
         opts = json.loads(os.environ.get("LZT_OPTS", "{}"))
-        generate(opts)
+        (tune_items if opts.get("action") == "tune" else generate)(opts)

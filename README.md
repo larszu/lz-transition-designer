@@ -1,4 +1,4 @@
-# LZ Transition Designer — v0.3
+# LZ Transition Designer — v0.4
 
 Transition sounds (riser, whoosh, downer, impact, sub drop, swell, braam, reverse impact, pad) that match the music around a cut in DaVinci Resolve: key, chord, tempo, level and brightness are read **before and after the cut** and the effect is placed so that its hit lands exactly on the cut frame.
 
@@ -22,9 +22,13 @@ Optionen im Fenster:
 - **Pad danach:** legt nach dem Effekt ein Pad in der Tonart der Musik nach dem Schnitt.
 - **Neue Variante:** neuer Zufallswert, gleiche Einstellungen.
 
+**Vorhandene Clips stimmen:** Audioclips in der Timeline auswählen, Zielton wählen (Standard G), **Ausgewählte stimmen**. Das Tool misst, auf welchem Ton der Clip landet (lautester Ton im letzten hörbaren halben Sekunde), und verschiebt ihn auf den Zielton:
+- Landeton ab 70 Hz: über die Pitch-Einstellung des Clips in Resolve, Länge bleibt.
+- Landeton unter 70 Hz (Sub-Riser, Drops): Resolves Clip-Pitch lässt so tiefe Töne stehen. Das Tool rechnet deshalb eine Varispeed-Kopie (wie Tonband: alle Frequenzen wandern, Länge ändert sich um denselben Faktor), ersetzt den Clip auf derselben Spur, übernimmt Lautstärke und Blenden und lässt das Ende auf demselben Frame.
+
 Analyse: 4 s Musik vor und nach dem Schnitt, gemischt aus allen gewählten Spuren. Ein Riser startet im Grundton davor und landet im Grundton danach. Clips mit Tempoänderung werden für die Analyse übersprungen. Die erzeugten WAVs liegen in `~/Documents/LZ Transition Designer/<Projekt>/` und im Media-Pool-Ordner `LZ Transitions`.
 
-Command line (used by the script): `lz_transition auto --before a.wav --after b.wav --type riser --duration 3 --snap --fps 25 --out fx.wav` prints a JSON line with the analysis, `hit` (seconds) and `hitFrames`.
+Command line (used by the script): `lz_transition landing clip.wav G` (Landeton + nötige Verschiebung), `lz_transition retune in.wav 0.9 out.wav --varispeed --fps 25`, `lz_transition auto --before a.wav --after b.wav --type riser --duration 3 --snap --fps 25 --out fx.wav` prints a JSON line with the analysis, `hit` (seconds) and `hitFrames`.
 
 ## Fairlight plugin
 1. Add the plugin to a stereo audio track or bus that is processed throughout the cut. For a dedicated FX track, use a silent audio clip across the whole region if the host suspends empty tracks.

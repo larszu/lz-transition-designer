@@ -53,6 +53,22 @@ Pitch endPitch(const Audio& a){if(a.empty()||a.rate<8000)return {};int stride=st
         p.midi+=std::clamp((d1+d2)*.5*ahead/step,-.8,.8);p.hz=hz(p.midi);
       }
     }}return p;}}if(st<earliest+step)break;st-=step;}return {};}
+Pitch landingPitch(const Audio& a){
+ Pitch p;if(a.empty()||a.rate<8000)return p;auto x=monoDown(a,1);
+ const size_t win=size_t(a.rate*.5);if(x.size()<win/2)return p;
+ auto rmsAt=[&](size_t end){size_t st=end>win?end-win:0;double e=0;for(size_t i=st;i<end;++i)e+=double(x[i])*x[i];return std::sqrt(e/std::max<size_t>(1,end-st));};
+ double loud=0;for(size_t e=std::min(win,x.size());e<=x.size();e+=win/4)loud=std::max(loud,rmsAt(e));loud=std::max(loud,rmsAt(x.size()));
+ if(loud<1e-4)return p;
+ size_t end=x.size();while(end>win&&rmsAt(end)<loud*.1)end-=win/4;
+ size_t st=end>win?end-win:0,n=end-st;size_t N=1;while(N<n*32)N<<=1; // fine frequency grid
+ std::vector<C> f(N);for(size_t i=0;i<n;++i)f[i]=x[st+i]*(.5-.5*std::cos(2*pi*i/(n-1)));fft(f);
+ size_t lo=size_t(30.*N/a.rate),hi=size_t(1000.*N/a.rate);std::vector<double> mag;double best=0;size_t bk=0;
+ for(size_t k=lo;k<=hi;++k){double m=std::abs(f[k]);mag.push_back(m);if(m>best){best=m;bk=k;}}
+ if(!bk)return p;std::nth_element(mag.begin(),mag.begin()+mag.size()/2,mag.end());double med=mag[mag.size()/2]+1e-12;
+ double a0=std::abs(f[bk-1]),b0=best,c0=std::abs(f[bk+1]),den=a0-2*b0+c0;double kf=bk+(std::abs(den)>1e-12?std::clamp(.5*(a0-c0)/den,-.5,.5):0.);
+ p.hz=kf*a.rate/N;p.midi=midi(p.hz);p.confidence=std::clamp(1-med*8/best,0.,1.);
+ if(p.confidence<.5){p.hz=0;}return p;
+}
 Root padRoot(const Audio& a){if(a.empty())return {};constexpr size_t N=8192;auto x=monoDown(a,1);std::array<double,12> score{},bass{};std::vector<C> f(N);size_t spans=std::min<size_t>(32,std::max<size_t>(1,x.size()/N));for(size_t q=0;q<spans;q++){size_t st=x.size()>N?(x.size()-N)*(q+1)/(spans+1):0;for(size_t i=0;i<N;i++)f[i]=at(x,st+i)*(.5-.5*std::cos(2*pi*i/N));fft(f);double max=0;for(size_t k=2;k<N/2;k++)max=std::max(max,std::abs(f[k]));if(max<1e-4)continue;for(size_t k=2;k<N/2-1;k++){double a0=std::abs(f[k-1]),b=std::abs(f[k]),c=std::abs(f[k+1]);if(b<a0||b<c||b<max*.055)continue;double den=a0-2*b+c;double kf=k+(std::abs(den)>1e-10?std::clamp(.5*(a0-c)/den,-.5,.5):0.);double freq=kf*a.rate/N;if(freq<45||freq>2200)continue;double m=midi(freq);int note=pc(int(std::lround(m)));double w=b/max;score[note]+=w;if(freq<320)bass[note]+=w*(1.5-freq/400);}}std::array<double,12> final{};for(int i=0;i<12;i++)final[i]=score[i]+2.5*bass[i]+.23*score[(i+7)%12]+.12*std::max(score[(i+3)%12],score[(i+4)%12]);auto b=std::max_element(final.begin(),final.end());if(*b<1e-8)return {};double second=0;for(int i=0;i<12;i++)if(i!=b-final.begin())second=std::max(second,final[i]);return {int(b-final.begin()),std::clamp((*b-second)/(*b),0.,1.)};}
 ContextAnalysis analyzeContext(const Audio& a){
  ContextAnalysis out;if(a.empty()||a.rate<8000)return out;
@@ -151,6 +167,7 @@ Settings matchContext(Settings s,const ContextAnalysis& before,const ContextAnal
 double correction(const Pitch& p,int target){return p.tonal()?std::remainder(double(pc(target))-p.midi,12.):0.;}
 std::string noteName(double m){static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};int n=int(std::lround(m));return std::string(names[pc(n)])+std::to_string(int(std::floor(n/12.))-1);}
 Audio resample(const Audio& a,double rate){if(a.empty())return {rate,{},{}};if(std::abs(rate-a.rate)<.01)return a;Audio o;o.rate=rate;size_t n=size_t(std::llround(a.size()*rate/a.rate));o.l.resize(n);o.r.resize(n);double ratio=a.rate/rate;for(size_t i=0;i<n;i++){o.l[i]=sample(a.l,i*ratio,std::min(1.,1/ratio));o.r[i]=sample(a.r.empty()?a.l:a.r,i*ratio,std::min(1.,1/ratio));}return o;}
+Audio varispeed(const Audio& a,double semi,double rate){Audio t=a;t.rate=a.rate*std::exp2(std::clamp(semi,-12.,12.)/12);return resample(t,rate);}
 Audio shift(const Audio& a,double semi){if(a.empty()||std::abs(semi)<.005)return a;Audio o;o.rate=a.rate;double ratio=std::exp2(std::clamp(semi,-12.,12.)/12);o.l=stretchChannel(a.l,ratio);o.r=a.r.empty()?o.l:stretchChannel(a.r,ratio);return o;}
 Audio generate(const Settings& s,double rate){auto a=synth(s,rate);limit(a,s.gain);return a;}
 Audio render(const Settings& s,const Audio& source,const Audio& pad,double rate){if(s.mode==Mode::Tune){auto a=shift(resample(source,rate),correction(endPitch(source),s.root));limit(a,s.gain);return a;}if(s.mode!=Mode::Transition)return generate(s,rate);Settings r=s;r.mode=s.transitionType; if(r.mode==Mode::Tune||r.mode==Mode::Pad||r.mode==Mode::Transition)r.mode=Mode::Riser;Audio a=source.empty()?synth(r,rate):shift(resample(source,rate),correction(endPitch(source),s.root));Settings p=s;p.mode=Mode::Pad;Audio b=pad.empty()?synth(p,rate):resample(pad,rate);if(a.empty()||b.empty())return a; // overlap transition with pad

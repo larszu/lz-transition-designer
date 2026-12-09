@@ -22,8 +22,14 @@ double hitOffset(const Settings&,double renderedSeconds,double sourceSeconds=0);
 ContextAnalysis analyzeContext(const Audio&);
 Settings matchContext(Settings, const ContextAnalysis& before, const ContextAnalysis& after);
 Pitch endPitch(const Audio&); Root padRoot(const Audio&);
+// The tone a clip lands on: strongest spectral peak (30-1000 Hz) in the last half second that is
+// still at least 10% of the clip's loudest level. Works for noisy risers and decaying chords.
+// confidence = peak prominence over the band median, 0..1.
+Pitch landingPitch(const Audio&);
 double correction(const Pitch&,int target); std::string noteName(double midi);
 Audio resample(const Audio&,double rate); Audio shift(const Audio&,double semitones);
+// Tape-style pitch change: every frequency moves, length changes by the same factor.
+Audio varispeed(const Audio&,double semitones,double rate);
 Audio generate(const Settings&,double rate=48000);
 Audio render(const Settings&,const Audio& source={},const Audio& pad={},double rate=48000);
 void writeWav(const Audio&,const std::string& path);
