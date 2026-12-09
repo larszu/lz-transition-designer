@@ -39,8 +39,7 @@ Lizenzprüfung der Kandidaten (GitHub-API, Dezember 2026; LICENSE-Texte nicht ei
 - Übernehmbar mit Namensnennung (MIT/ISC/BSD): rverse, Signalsmith Stretch und Signalsmith DSP, AudioQ, granular_synth, layerengine, waveform-playlist, librosa (ISC, Referenz für Chroma und Stimmung), sevagh/pitch-detection (YIN/MPM), Dattorro-Plate-Umsetzungen (el-visio/dattorro-verb u. a.). madmom: Code BSD, Modelle getrennt und vermutlich nicht kommerziell nutzbar.
 
 Nächste Schritte:
-1. Hall für die Pads (Dattorro-Plate, 4–8 s) statt nur PADsynth-Breite; Shimmer mit Rückkopplung über Oktave.
-2. HPCP-Gewichtung (Obertöne 1–8, 0,6^(h−1)) und Verwerfen perkussiver Frames für die Tonart in dichten Mischungen.
-3. Tonart über die Zeit (Segmentierung), damit Pads Modulationen der Musik folgen.
-4. Ducking der Pads unter Sprache (Dialogspur erkennen, −3 dB).
-5. Signalsmith Stretch (MIT) für polyphones Stimmen statt Phasenvocoder.
+Hall und Ducking gehören nicht hierher: dafür gibt es lz-defeedback.
+1. HPCP-Gewichtung (Obertöne 1–8, 0,6^(h−1)) und Verwerfen perkussiver Frames für die Tonart in dichten Mischungen.
+2. Tonart über die Zeit (Segmentierung), damit Pads Modulationen der Musik folgen.
+3. Signalsmith Stretch (MIT) für polyphones Stimmen statt Phasenvocoder.
