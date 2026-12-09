@@ -34,9 +34,11 @@ PAD_BIN = "LZ Pads"
 PAD_TRACKS = [("base", "LZ Pad Grund"), ("chord", "LZ Pad Akkord"), ("shimmer", "LZ Pad Glanz")]
 PAD_PRESETS = [("warm", "Warm"), ("airy", "Luftig"), ("choir", "Chor"), ("shimmer", "Glanz"), ("drone", "Grundton (Drone)"), ("glass", "Glas")]
 PAD_RANGES = [("inout", "In/Out-Punkte der Timeline"), ("selection", "Ausgewählte Clips"), ("timeline", "Ganze Timeline")]
-PAD_CHORDS = [("hold", "Grundakkord halten"), ("cuts", "Akkordfolge, Wechsel an den Schnitten"), ("custom", "Eigene Akkorde (Feld unten)")]
+PAD_CHORDS = [("hold", "Grundakkord halten"), ("follow", "Tonart folgt der Musik"), ("cuts", "Akkordfolge, Wechsel an den Schnitten"), ("custom", "Eigene Akkorde (Feld unten)")]
+TUNE_METHODS = [("auto", "Automatisch"), ("resolve", "Resolve-Pitch (Clip)"), ("stretch", "Signalsmith (Kopie, gleiche Länge)"), ("varispeed", "Varispeed (Kopie, wie Tonband)")]
 KEY_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "H"]
 MEASURE_SECONDS = 60.0
+FOLLOW_SECONDS = 300.0
 RATE = 48000
 CONTEXT_SECONDS = 4.0
 TYPES = [
@@ -449,7 +451,10 @@ def tune_items(opts, log=print):
             shift = float(info["shift"])
             semis = int(round(shift))
             cents = int(round((shift - semis) * 100))
-            method = opts.get("method") or ("varispeed" if info["hz"] < 70 else "resolve")
+            method = opts.get("method") or "auto"
+            if method == "auto":
+                # Resolve's clip pitch leaves deep sub tones in place; Signalsmith moves everything, length stays.
+                method = "stretch" if info["hz"] < 70 else "resolve"
             if opts.get("dry"):
                 log("%s: landet auf %s (%.1f Hz) → %+.2f Halbtöne = %s (%s)" % (item.GetName(), info["note"], info["hz"], shift, target, method))
                 continue
@@ -460,14 +465,14 @@ def tune_items(opts, log=print):
                 if ok:
                     changed.append(item.GetUniqueId())
                 continue
-            # Resolve's clip pitch leaves deep sub tones in place: render a tape-style copy instead.
+            # Rendered copy: Signalsmith Stretch (polyphonic, same length) or tape-style varispeed.
             outdir = os.path.join(os.path.expanduser("~"), "Documents", TITLE, project.GetName())
             os.makedirs(outdir, exist_ok=True)
             base = os.path.splitext(os.path.basename(path))[0]
             out = os.path.join(outdir, "%s%s_auf_%s.wav" % (PREFIX, base, target.replace("#", "is")))
             if os.path.exists(out):
                 out = out[:-4] + "_%d.wav" % int(time.time())
-            res = subprocess.run([cli, "retune", wav, "%.4f" % shift, out, "--varispeed", "--fps", repr(fps)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+            res = subprocess.run([cli, "retune", wav, "%.4f" % shift, out] + (["--varispeed"] if method == "varispeed" else []) + ["--fps", repr(fps)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
             try:
                 rinfo = json.loads(res.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
             except (ValueError, IndexError):
@@ -498,8 +503,12 @@ def tune_items(opts, log=print):
             if fades:
                 new.SetFades(fades)
             new.SetClipColor("Orange")
-            log("%s: landet auf %s (%.1f Hz) → Varispeed %+.2f Halbtöne = %s, %.2f s statt %.2f s, Ende bleibt auf %s" % (
-                name, info["note"], info["hz"], shift, target, rinfo["seconds"], seconds, frames_to_tc(end, fps)))
+            if method == "varispeed":
+                log("%s: landet auf %s (%.1f Hz) → Varispeed %+.2f Halbtöne = %s, %.2f s statt %.2f s, Ende bleibt auf %s" % (
+                    name, info["note"], info["hz"], shift, target, rinfo["seconds"], seconds, frames_to_tc(end, fps)))
+            else:
+                log("%s: landet auf %s (%.1f Hz) → Signalsmith %+.2f Halbtöne = %s, Länge gleich, Ende bleibt auf %s" % (
+                    name, info["note"], info["hz"], shift, target, frames_to_tc(end, fps)))
             changed.append(new.GetUniqueId())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -562,6 +571,9 @@ def measurement_text(info, target):
     if info.get("bpm", 0) > 0:
         extra += " · %.0f BPM" % info["bpm"]
     lines.append(extra)
+    segs = info.get("segments") or []
+    if len(segs) > 1:
+        lines.append("Tonartverlauf: " + " · ".join("%s ab %.0f s" % (g["name"], g["start"]) for g in segs))
     return lines
 
 
@@ -697,7 +709,9 @@ def generate_pads(opts, log=print):
                 log("  Stimmung der Musik übernommen: %+.0f Cent" % cents)
         cuts = [c for c in video_cuts(timeline, only_v1=True) if a < c < b]
         mode = opts.get("chords", "hold")
-        if mode == "custom":
+        if mode == "follow":
+            chords = follow_progression(timeline, cli, ffmpeg, fps, a, b, cuts, opts, tmp, log)
+        elif mode == "custom":
             chords = (opts.get("progression") or "").strip()
             if not chords:
                 raise RuntimeError("Eigene Akkorde: z. B. „Gm Eb Bb F“ oder „i VI III VII“")
@@ -768,6 +782,38 @@ def generate_pads(opts, log=print):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def follow_progression(timeline, cli, ffmpeg, fps, a, b, cuts, opts, tmp, log):
+    """Chords that follow the key of the music over time: the tonic chord of every key segment,
+    changes moved onto the nearest V1 cut within 1.5 s."""
+    if (b - a) / fps > FOLLOW_SECONDS:
+        raise RuntimeError("„Tonart folgt der Musik“ geht bis %d s – In/Out-Punkte setzen" % FOLLOW_SECONDS)
+    tracks = music_tracks(timeline, opts.get("tracks"))
+    mix, used = render_window(timeline, tracks, ffmpeg, fps, a, b, log)
+    if not used:
+        raise RuntimeError("Keine Musik im Bereich")
+    wav = os.path.join(tmp, "follow.wav")
+    write_float_wav(wav, mix)
+    info = run_json([cli, "keys", wav], timeout=300)
+    segs = info.get("segments") or []
+    if not info.get("ok") or not segs:
+        raise RuntimeError("Tonartverlauf nicht messbar – Tonart von Hand wählen")
+    cut_s = [(c - a) / fps for c in cuts]
+    bounds = [0.0]
+    for g in segs[1:]:
+        t = g["start"]
+        near = min(cut_s, key=lambda c: abs(c - t)) if cut_s else None
+        bounds.append(near if near is not None and abs(near - t) <= 1.5 and near > bounds[-1] + 0.5 else t)
+    bounds.append((b - a) / fps)
+    parts = []
+    for g, s0, s1 in zip(segs, bounds, bounds[1:]):
+        if s1 - s0 > 0.05:
+            parts.append("%s%s:%.3f" % (KEY_NAMES[g["tonic"]], "m" if g["minor"] else "", s1 - s0))
+    log("Tonartverlauf: " + " · ".join("%s ab %.1f s (%.2f)" % (g["name"], s0, g["confidence"]) for g, s0 in zip(segs, bounds)))
+    if all(g["confidence"] < 0.05 for g in segs):
+        log("  Messung unsicher – bei Bedarf Tonart von Hand wählen")
+    return " ".join(parts)
+
+
 def keyName_de(key, minor):  # noqa: N802
     de = {"C": "C", "C#": "Cis", "D": "D", "Eb": "Es", "E": "E", "F": "F", "F#": "Fis", "G": "G", "Ab": "As", "A": "A", "Bb": "B", "H": "H"}
     return "%s-%s" % (de.get(key, key), "Moll" if minor else "Dur")
@@ -783,7 +829,7 @@ def frames_to_tc(frames, fps):
 def run_ui():
     ui = fusion.UIManager  # noqa: F821 – provided by Resolve
     disp = bmd.UIDispatcher(ui)  # noqa: F821
-    win = disp.AddWindow({"WindowTitle": TITLE, "ID": "LZT", "Geometry": [200, 120, 600, 900]}, ui.VGroup({"Spacing": 6}, [
+    win = disp.AddWindow({"WindowTitle": TITLE, "ID": "LZT", "Geometry": [200, 100, 620, 940]}, ui.VGroup({"Spacing": 6}, [
         ui.Label({"Text": "<b>LZ / Transition Designer</b> – Effekt passend zur Musik am Schnitt", "WordWrap": True}),
         ui.HGroup([ui.Label({"Text": "Typ", "Weight": 0.3}), ui.ComboBox({"ID": "Type"})]),
         ui.HGroup([ui.Label({"Text": "Länge (s)", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "Dur", "Minimum": 0.25, "Maximum": 30, "Value": 3, "SingleStep": 0.25})]),
@@ -793,6 +839,7 @@ def run_ui():
         ui.HGroup([ui.Button({"ID": "Go", "Text": "Erzeugen und platzieren"}), ui.Button({"ID": "Var", "Text": "Neue Variante"})]),
         ui.Label({"Text": "<b>Vorhandene Clips stimmen</b> – ausgewählte Audioclips landen auf dem Zielton", "WordWrap": True}),
         ui.HGroup([ui.Label({"Text": "Zielton", "Weight": 0.3}), ui.ComboBox({"ID": "Target"}), ui.Button({"ID": "Measure", "Text": "Nur messen"}), ui.Button({"ID": "Tune", "Text": "Ausgewählte stimmen"})]),
+        ui.HGroup([ui.Label({"Text": "Stimmen mit", "Weight": 0.3}), ui.ComboBox({"ID": "TMethod"})]),
         ui.Label({"Text": "Nur messen: ausgewählte Audioclips, sonst die Musik 4 s vor und nach dem Playhead. Ändert nichts.", "WordWrap": True}),
         ui.Label({"Text": "<b>Tonerzeuger</b> – Pads in der Tonart der Musik, je Schicht eine eigene Spur", "WordWrap": True}),
         ui.HGroup([ui.Label({"Text": "Bereich", "Weight": 0.3}), ui.ComboBox({"ID": "PRange"})]),
@@ -818,6 +865,8 @@ def run_ui():
     for n in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "H"]:
         itm["Target"].AddItem(n)
     itm["Target"].CurrentIndex = 7
+    for _, label in TUNE_METHODS:
+        itm["TMethod"].AddItem(label)
     for _, label in PAD_RANGES:
         itm["PRange"].AddItem(label)
     itm["PRange"].CurrentIndex = 2
@@ -857,7 +906,7 @@ def run_ui():
     def tune(_=None):
         itm["Log"].PlainText = ""
         try:
-            tune_items({"target": itm["Target"].CurrentText}, log)
+            tune_items({"target": itm["Target"].CurrentText, "method": TUNE_METHODS[itm["TMethod"].CurrentIndex][0]}, log)
         except Exception as e:
             log("Fehler: %s" % e)
 

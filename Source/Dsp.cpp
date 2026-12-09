@@ -1,5 +1,6 @@
 #include "Dsp.h"
 #include "Tonal.h"
+#include "signalsmith-stretch.h"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -173,7 +174,21 @@ double correction(const Pitch& p,int target){return p.tonal()?std::remainder(dou
 std::string noteName(double m){static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};int n=int(std::lround(m));return std::string(names[pc(n)])+std::to_string(int(std::floor(n/12.))-1);}
 Audio resample(const Audio& a,double rate){if(a.empty())return {rate,{},{}};if(std::abs(rate-a.rate)<.01)return a;Audio o;o.rate=rate;size_t n=size_t(std::llround(a.size()*rate/a.rate));o.l.resize(n);o.r.resize(n);double ratio=a.rate/rate;for(size_t i=0;i<n;i++){o.l[i]=sample(a.l,i*ratio,std::min(1.,1/ratio));o.r[i]=sample(a.r.empty()?a.l:a.r,i*ratio,std::min(1.,1/ratio));}return o;}
 Audio varispeed(const Audio& a,double semi,double rate){Audio t=a;t.rate=a.rate*std::exp2(std::clamp(semi,-12.,12.)/12);return resample(t,rate);}
-Audio shift(const Audio& a,double semi){if(a.empty()||std::abs(semi)<.005)return a;Audio o;o.rate=a.rate;double ratio=std::exp2(std::clamp(semi,-12.,12.)/12);o.l=stretchChannel(a.l,ratio);o.r=a.r.empty()?o.l:stretchChannel(a.r,ratio);return o;}
+Audio shiftVocoder(const Audio& a,double semi){Audio o;o.rate=a.rate;double ratio=std::exp2(std::clamp(semi,-12.,12.)/12);o.l=stretchChannel(a.l,ratio);o.r=a.r.empty()?o.l:stretchChannel(a.r,ratio);return o;}
+// Polyphonic pitch shift with Signalsmith Stretch (MIT): chords, pads and sub tones move together,
+// the length stays exactly the same. Very short clips fall back to the phase vocoder.
+Audio shift(const Audio& a,double semi){
+ if(a.empty()||std::abs(semi)<.005)return a;
+ semi=std::clamp(semi,-12.,12.);
+ signalsmith::stretch::SignalsmithStretch<float> st;// 0.5 s blocks: within 5 cent down to 46 Hz (0.12 s: up to 42 cent off)
+ st.configure(2,int(a.rate*.5),int(a.rate*.125));st.setTransposeSemitones(float(semi));
+ const int n=int(a.size());
+ if(n<st.outputSeekLength(1.f)+st.outputLatency())return shiftVocoder(a,semi);
+ Audio o;o.rate=a.rate;o.l.assign(a.size(),0.f);o.r.assign(a.size(),0.f);
+ const std::vector<float>& right=a.r.size()==a.size()?a.r:a.l;
+ std::vector<const float*> in{a.l.data(),right.data()};std::vector<float*> out{o.l.data(),o.r.data()};
+ if(!st.exact(in,n,out,n))return shiftVocoder(a,semi);
+ return o;}
 Audio generate(const Settings& s,double rate){auto a=synth(s,rate);limit(a,s.gain);return a;}
 Audio render(const Settings& s,const Audio& source,const Audio& pad,double rate){if(s.mode==Mode::Tune){auto a=shift(resample(source,rate),correction(endPitch(source),s.root));limit(a,s.gain);return a;}if(s.mode!=Mode::Transition)return generate(s,rate);Settings r=s;r.mode=s.transitionType; if(r.mode==Mode::Tune||r.mode==Mode::Pad||r.mode==Mode::Transition)r.mode=Mode::Riser;Audio a=source.empty()?synth(r,rate):shift(resample(source,rate),correction(endPitch(source),s.root));Settings p=s;p.mode=Mode::Pad;Audio b=pad.empty()?synth(p,rate):resample(pad,rate);if(a.empty()||b.empty())return a; // overlap transition with pad
  size_t overlap=std::min({a.size()/2,b.size()/2,size_t(std::max(0.,s.blend)*rate)});size_t start=a.size()-overlap;Audio o;o.rate=rate;o.l.resize(start+b.size());o.r.resize(o.l.size());for(size_t i=0;i<o.size();i++){double u=overlap?std::clamp(double(i)-start,0.,double(overlap))/overlap:1.;double ga=i<start?1:std::cos(pi*.5*u),gb=i<start?0:std::sin(pi*.5*u);size_t j=i>=start?i-start:0;for(int c=0;c<2;c++){auto& x=c?a.r:a.l;auto& y=c?b.r:b.l;auto& z=c?o.r:o.l;z[i]=float((i<x.size()?ga*x[i]:0)+(i>=start&&j<y.size()?gb*y[j]:0));}}limit(o,s.gain);return o;}

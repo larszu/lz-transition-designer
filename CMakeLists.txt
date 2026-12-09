@@ -1,10 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
-project(LZTransitionDesigner VERSION 0.5.0 LANGUAGES C CXX)
+project(LZTransitionDesigner VERSION 0.6.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(lz_dsp STATIC Source/Dsp.cpp Source/Tonal.cpp)
 set_target_properties(lz_dsp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(lz_dsp PUBLIC Source)
+# Signalsmith Stretch 1.4.0 + linear 0.6.6 (MIT), header-only, vendored unchanged
+target_include_directories(lz_dsp PRIVATE third_party/signalsmith-stretch third_party/signalsmith-linear/include)
 add_executable(lz_dsp_tests Tests/dsp_test.cpp)
 target_link_libraries(lz_dsp_tests PRIVATE lz_dsp)
 add_executable(lz_transition Source/Cli.cpp)

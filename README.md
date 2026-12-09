@@ -23,20 +23,22 @@ Optionen im Fenster:
 - **Neue Variante:** neuer Zufallswert, gleiche Einstellungen.
 
 **Vorhandene Clips stimmen:** Audioclips in der Timeline auswählen, Zielton wählen (Standard G), **Ausgewählte stimmen**. Das Tool misst, auf welchem Ton der Clip landet (lautester Ton im letzten hörbaren halben Sekunde), und verschiebt ihn auf den Zielton:
-- Landeton ab 70 Hz: über die Pitch-Einstellung des Clips in Resolve, Länge bleibt.
-- Landeton unter 70 Hz (Sub-Riser, Drops): Resolves Clip-Pitch lässt so tiefe Töne stehen. Das Tool rechnet deshalb eine Varispeed-Kopie (wie Tonband: alle Frequenzen wandern, Länge ändert sich um denselben Faktor), ersetzt den Clip auf derselben Spur, übernimmt Lautstärke und Blenden und lässt das Ende auf demselben Frame.
+- **Automatisch:** Landeton ab 70 Hz über die Pitch-Einstellung des Clips in Resolve (Länge bleibt); darunter über Signalsmith, weil Resolves Clip-Pitch so tiefe Töne stehen lässt.
+- **Signalsmith (Kopie, gleiche Länge):** polyphones Umstimmen mit Signalsmith Stretch: Akkorde, Pads und Sub-Töne wandern gemeinsam, die Länge bleibt exakt. Abweichung in Tests ≤ 5,4 Cent von 46 bis 290 Hz.
+- **Varispeed (Kopie, wie Tonband):** alle Frequenzen wandern, die Länge ändert sich um denselben Faktor.
+- Kopien ersetzen den Clip auf derselben Spur, übernehmen Lautstärke und Blenden, das Ende bleibt auf demselben Frame.
 
 Analyse: 4 s Musik vor und nach dem Schnitt, gemischt aus allen gewählten Spuren. Ein Riser startet im Grundton davor und landet im Grundton danach. Clips mit Tempoänderung werden für die Analyse übersprungen. Die erzeugten WAVs liegen in `~/Documents/LZ Transition Designer/<Projekt>/` und im Media-Pool-Ordner `LZ Transitions`.
 
-**Nur messen:** ändert nichts. Mit ausgewählten Audioclips misst es jeden Clip (mit seiner Pitch-Einstellung), ohne Auswahl die Musik 4 s vor und 4 s nach dem Playhead (alle Musikspuren gemischt, mit Pitch und Lautstärke der Clips). Angezeigt werden Landeton mit Abweichung in Cent und Verschiebung bis zum Zielton (✓ unter 0,1 Halbton), Tonart mit Einstufung sicher/wahrscheinlich/unsicher und den nächsten Kandidaten, Akkord, Stimmung gegen A = 440 Hz, Pegel und Tempo.
+**Nur messen:** ändert nichts. Mit ausgewählten Audioclips misst es jeden Clip (mit seiner Pitch-Einstellung), ohne Auswahl die Musik 4 s vor und 4 s nach dem Playhead (alle Musikspuren gemischt, mit Pitch und Lautstärke der Clips). Bei Material ab 20 s zeigt es auch den Tonartverlauf. Angezeigt werden Landeton mit Abweichung in Cent und Verschiebung bis zum Zielton (✓ unter 0,1 Halbton), Tonart mit Einstufung sicher/wahrscheinlich/unsicher und den nächsten Kandidaten, Akkord, Stimmung gegen A = 440 Hz, Pegel und Tempo.
 
 **Tonerzeuger (Pads):** legt Pads in der Tonart der Musik unter einen Bereich (In/Out-Punkte, ausgewählte Clips oder ganze Timeline). Drei Schichten, jede auf einer eigenen Spur: `LZ Pad Grund` (Grundton und Quinte tief), `LZ Pad Akkord` (offene Lage), `LZ Pad Glanz` (zwei Oktaven höher, hell). Mit „Einzeln je Schnitt“ wird jede Schicht an den Schnitten auf V1 in einzelne Clips geteilt, die nahtlos aneinander liegen; jeder lässt sich löschen, stummschalten oder im Pegel ändern.
 - Tonart: automatisch gemessen (Bereichsmitte, höchstens 60 s) oder von Hand. „Stimmung der Musik übernehmen“ stimmt die Pads auf die gemessene Abweichung von 440 Hz.
-- Akkorde: Grundakkord halten · Akkordfolge mit Wechsel an den Schnitten (Moll i–VI–III–VII, Dur I–V–vi–IV) · eigene Akkorde, z. B. `Gm Eb Bb F`, `i VI III VII`, `Gm:4 Eb:2` (Sekunden nach dem Doppelpunkt; ohne Sekunden wechseln sie an den Schnitten). Deutsche Namen wie `Es`, `Fis`, `Hm7` gehen auch; `B` ist H, für B-Dur `Bb` schreiben.
+- Akkorde: Grundakkord halten · **Tonart folgt der Musik** (misst den Tonartverlauf im Bereich, bis 300 s, und legt je Abschnitt den Grundakkord; Wechsel rutschen auf einen Schnitt auf V1, wenn einer höchstens 1,5 s entfernt ist) · Akkordfolge mit Wechsel an den Schnitten (Moll i–VI–III–VII, Dur I–V–vi–IV) · eigene Akkorde, z. B. `Gm Eb Bb F`, `i VI III VII`, `Gm:4 Eb:2` (Sekunden nach dem Doppelpunkt; ohne Sekunden wechseln sie an den Schnitten). Deutsche Namen wie `Es`, `Fis`, `Hm7` gehen auch; `B` ist H, für B-Dur `Bb` schreiben.
 - Klang: Warm, Luftig, Chor, Glanz, Grundton (Drone), Glas. Pegel (Spitze der Summe aller Schichten), Bewegung, Ein- und Ausblenden. Neu erzeugen ersetzt die Pads im Bereich; „Neue Variante“ würfelt neu.
 - Klangerzeugung: PADsynth-Verfahren (jede Teilschwingung als schmales Rauschband, zufällige Phasen, eine inverse FFT, nahtlose Schleife), Akkordwechsel mit Equal-Power-Überblendung. Die Schichten addieren sich exakt zur Summe.
 
-Command line (used by the script): `lz_transition measure clip.wav G` (alles, was „Nur messen“ zeigt, als JSON), `lz_transition pad --chords "Gm Eb Bb F" --seconds 30 --preset warm --stems --cuts 8,16,24 --out pad.wav`, `lz_transition landing clip.wav G` (Landeton + nötige Verschiebung), `lz_transition retune in.wav 0.9 out.wav --varispeed --fps 25`, `lz_transition auto --before a.wav --after b.wav --type riser --duration 3 --snap --fps 25 --out fx.wav` prints a JSON line with the analysis, `hit` (seconds) and `hitFrames`.
+Command line (used by the script): `lz_transition keys music.wav --window 8 --hop 2` (Tonartverlauf als Abschnitte), `lz_transition measure clip.wav G` (alles, was „Nur messen“ zeigt, als JSON), `lz_transition pad --chords "Gm Eb Bb F" --seconds 30 --preset warm --stems --cuts 8,16,24 --out pad.wav`, `lz_transition landing clip.wav G` (Landeton + nötige Verschiebung), `lz_transition retune in.wav 0.9 out.wav --varispeed --fps 25`, `lz_transition auto --before a.wav --after b.wav --type riser --duration 3 --snap --fps 25 --out fx.wav` prints a JSON line with the analysis, `hit` (seconds) and `hitFrames`.
 
 ## Fairlight plugin
 1. Add the plugin to a stereo audio track or bus that is processed throughout the cut. For a dedicated FX track, use a silent audio clip across the whole region if the host suspends empty tracks.
@@ -61,3 +63,6 @@ For the plugin use `-DLZ_BUILD_PLUGIN=ON` (default). JUCE 8.0.6 is fetched or us
 - Key/chord is a root and major/minor estimate, not a full key detector. Tempo is taken only when the pulse is clear (wildheart 123 BPM: yes; slow piano ballad: no).
 - Generated sounds are synthesized prototypes, not a sample library. Listen before delivery.
 - See [research](docs/RESEARCH.md) for MIT/public-domain engines (Signalsmith Stretch, RVRSE, PADsynth) not yet integrated. No GPL code copied. JUCE 8 is AGPLv3 or commercial: check before selling.
+
+## Third-party code
+`third_party/` enthält unverändert [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.4.0 und [Signalsmith linear](https://github.com/Signalsmith-Audio/linear) 0.6.6, beide MIT-Lizenz (© Geraint Luff / Signalsmith Audio Ltd.; Lizenztexte in den Ordnern).

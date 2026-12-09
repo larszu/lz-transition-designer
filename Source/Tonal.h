@@ -20,6 +20,12 @@ Tuning estimateTuning(const Audio&);
 // corrected by the given tuning offset. Empty (all 0) for noise or silence.
 Chroma chromaOf(const Audio&, double tuningCents = 0);
 
+struct FrameChroma { double time = 0, rms = 0, flatness = 1; bool percussive = false; Chroma chroma{}; };
+// Per-frame HPCP chroma (whitened, harmonic summation, percussive frames flagged).
+std::vector<FrameChroma> frameChromas(const Audio&, double tuningCents = 0);
+// Average of the usable frames between two times (seconds), normalised to sum 1.
+Chroma averageChroma(const std::vector<FrameChroma>&, double from, double to);
+
 struct KeyCandidate { int tonic = -1; bool minor = false; double score = 0; };
 struct KeyEstimate {
   int tonic = -1; bool minor = false;
@@ -28,6 +34,11 @@ struct KeyEstimate {
   bool reliable() const { return tonic >= 0 && confidence >= .05; }
 };
 KeyEstimate estimateKey(const Chroma&);
+
+// Key over time: windows of `window` seconds every `hop` seconds, smoothed with a Viterbi path so that
+// a change needs to hold for a while. confidence = mean distance of the chosen key to the best other.
+struct KeySegment { double start = 0, end = 0; int tonic = -1; bool minor = false; double confidence = 0; };
+std::vector<KeySegment> trackKeys(const Audio&, double tuningCents = 0, double window = 8, double hop = 2);
 
 enum class Quality { Major, Minor, Power, Sus2, Sus4, Major7, Minor7, Dominant7, Add9, Minor9 };
 struct Chord { int root = 0; Quality quality = Quality::Major; };

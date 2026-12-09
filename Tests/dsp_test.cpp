@@ -60,4 +60,17 @@ for(auto mode:{Mode::Downer,Mode::Impact,Mode::SubDrop,Mode::Swell,Mode::Braam,M
  check(true,"all pad presets finite");
  Audio silence;silence.l.assign(48000,0.f);silence.r=silence.l;check(measure(silence).key.tonic<0,"silence has no key");
 }
+{ // dense mix: saw-like chords, bass, loud drums; and key over time
+ auto saw=[](std::vector<std::vector<int>> seq,double each,int reps){Audio a;size_t n=size_t(each*a.rate);std::mt19937 rng(3);std::uniform_real_distribution<float> nz(-1,1);size_t total=n*seq.size()*reps;a.l.resize(total);a.r.resize(total);
+  for(size_t i=0;i<total;i++){auto& notes=seq[(i/n)%seq.size()];double v=0;for(int m:notes){double f=440*std::exp2((m-69)/12.);for(int h=1;h<=12;h++)v+=.07/h*std::sin(6.283185307179586*f*h*i/a.rate+h);}
+   double tb=std::fmod(i/a.rate,.5);double kick=.9*std::exp(-tb*18)*std::sin(6.283185307179586*55*tb*(1-tb));double snare=(std::fmod(i/a.rate+.25,.5)<.12)?.5*nz(rng)*std::exp(-std::fmod(i/a.rate+.25,.5)*25):0;double hat=.15*nz(rng)*std::exp(-std::fmod(i/a.rate,.125)*60);
+   a.l[i]=a.r[i]=float(.4*(v+kick+snare+hat));}return a;};
+ auto dense=saw({{43,55,58,62},{48,60,63,67},{50,62,66,69},{43,55,58,62}},2,2); // Gm Cm D Gm with drums
+ auto kd=estimateKey(chromaOf(dense));std::cout<<"Dense key "<<keyName(kd.tonic,kd.minor)<<" conf "<<kd.confidence<<"\n";check(kd.tonic==7&&kd.minor,"dense mix with drums: G minor");
+ auto first=saw({{48,60,64,67},{41,57,60,65},{43,55,59,62},{48,60,64,67}},2,2),second=saw({{42,54,57,61},{47,59,62,66},{49,61,65,68},{42,54,57,61}},2,2); // C major, then F# minor
+ Audio both=first;both.l.insert(both.l.end(),second.l.begin(),second.l.end());both.r.insert(both.r.end(),second.r.begin(),second.r.end());
+ auto segs=trackKeys(both);for(auto& g:segs)std::cout<<"  "<<g.start<<"-"<<g.end<<" "<<keyName(g.tonic,g.minor)<<" "<<g.confidence<<"\n";
+ check(segs.size()==2&&segs[0].tonic==0&&!segs[0].minor&&segs[1].tonic==6&&segs[1].minor&&std::abs(segs[0].end-16)<3,"key change C major -> F# minor at 16 s");
+ auto steady=trackKeys(dense);check(steady.size()==1,"no key change in a steady piece");
+}
 if(argc>1){writeWav(tr,std::string(argv[1])+"/G-minor-transition.wav");writeWav(pad,std::string(argv[1])+"/G-minor-pad.wav");writeWav(b,std::string(argv[1])+"/C-to-G-test.wav");writeWav(a,std::string(argv[1])+"/C-original-test.wav");} }

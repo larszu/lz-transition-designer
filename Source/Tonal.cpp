@@ -291,22 +291,185 @@ Tuning estimateTuning(const Audio& a) {
   return {std::atan2(sy, sx) / (2 * kPi) * 100, std::clamp(std::hypot(sx, sy) / w, 0.0, 1.0)};
 }
 
-Chroma chromaOf(const Audio& a, double tuningCents) {
+// HPCP-style frame chroma for dense mixes:
+//  - spectral whitening against the local level (1/3 octave) so loud bass and drums do not dominate,
+//  - only peaks that stand out from their neighbourhood, weighted by closeness to a semitone,
+//  - harmonic summation: a peak also counts for the notes it can be the 2nd..6th harmonic of (0.6^(h-1)),
+//  - noisy or percussive frames (high flatness, sudden spectral flux) are left out or count less,
+//  - per frame normalised and square-root compressed before averaging.
+std::vector<FrameChroma> frameChromas(const Audio& a, double tuningCents) {
+  std::vector<FrameChroma> out;
+  if (a.empty() || a.rate < 8000) return out;
+  const auto x = mono(a);
+  constexpr size_t N = 8192;
+  const size_t hop = std::max<size_t>(N / 2, x.size() / 4000 + 1);
+  std::vector<Cx> f(N);
+  std::vector<double> mag(N / 2), prefix(N / 2 + 1), prevLog(N / 2, 0.0);
+  std::vector<double> fluxes;
+  for (size_t st = 0; st + N / 4 < x.size() || st == 0; st += hop) {
+    double e = 0;
+    for (size_t i = 0; i < N; ++i) {
+      const double v = st + i < x.size() ? x[st + i] : 0.0;
+      f[i] = v * (.5 - .5 * std::cos(2 * kPi * i / N));
+      e += v * v;
+    }
+    FrameChroma fc;
+    fc.time = (st + N / 2.0) / a.rate;
+    fc.rms = std::sqrt(e / N);
+    if (fc.rms < 1e-4) { out.push_back(fc); fluxes.push_back(0); if (st + hop >= x.size()) break; continue; }
+    fftInPlace(f, false);
+    double energy = 0, logSum = 0, flux = 0;
+    size_t bins = 0;
+    for (size_t k = 0; k < N / 2; ++k) {
+      mag[k] = std::abs(f[k]);
+      prefix[k + 1] = prefix[k] + mag[k];
+      const double hz = k * a.rate / N;
+      if (hz >= 45 && hz <= 8000) {
+        const double p = mag[k] * mag[k];
+        energy += p; logSum += std::log(p + 1e-18); ++bins;
+        const double lg = std::log(mag[k] + 1e-9);
+        flux += std::max(0.0, lg - prevLog[k]);
+        prevLog[k] = lg;
+      }
+    }
+    fc.flatness = bins ? std::exp(logSum / bins) / (energy / bins + 1e-18) : 1;
+    fluxes.push_back(bins ? flux / bins : 0);
+    if (fc.flatness > .35) { out.push_back(fc); if (st + hop >= x.size()) break; continue; }
+    const double frameMax = *std::max_element(mag.begin() + 2, mag.end());
+    for (size_t k = 2; k + 1 < N / 2; ++k) {
+      const double hz = k * a.rate / N;
+      if (hz < 40 || hz > 5000) continue;
+      if (mag[k] < mag[k - 1] || mag[k] < mag[k + 1] || mag[k] < frameMax * .005) continue;
+      // local level over +-1/6 octave
+      const size_t lo = size_t(k / 1.1225), hi = std::min(N / 2 - 1, size_t(k * 1.1225) + 1);
+      const double local = (prefix[hi + 1] - prefix[lo]) / double(hi + 1 - lo);
+      const double white = mag[k] / (local + 1e-12);
+      if (white < 2.0) continue;
+      const double l = mag[k - 1], m = mag[k], r = mag[k + 1], den = l - 2 * m + r;
+      const double kf = k + (std::abs(den) > 1e-12 ? std::clamp(.5 * (l - r) / den, -.5, .5) : 0.0);
+      const double fp = kf * a.rate / N;
+      const double strength = std::min(white, 12.0) * std::sqrt(m / frameMax);
+      for (int h = 1; h <= 6; ++h) {
+        const double f0 = fp / h;
+        if (f0 < 40) break;
+        const double mm = midiOf(f0) - tuningCents / 100, dev = mm - std::round(mm);
+        const double near = std::pow(std::cos(kPi * dev), 2);
+        const double bass = f0 < 250 ? 1.3 : 1.0;
+        fc.chroma[size_t(pcOf(int(std::lround(mm))))] += strength * near * bass * std::pow(.6, h - 1);
+      }
+    }
+    const double mx = *std::max_element(fc.chroma.begin(), fc.chroma.end());
+    if (mx > 0)
+      for (auto& v : fc.chroma) v = std::sqrt(v / mx);
+    out.push_back(fc);
+    if (st + hop >= x.size()) break;
+  }
+  // Percussive frames: spectral flux far above the typical value.
+  if (!fluxes.empty()) {
+    auto sorted = fluxes;
+    std::sort(sorted.begin(), sorted.end());
+    const double med = sorted[sorted.size() / 2];
+    for (size_t i = 0; i < out.size(); ++i)
+      out[i].percussive = med > 0 && fluxes[i] > 3 * med;
+  }
+  return out;
+}
+
+Chroma averageChroma(const std::vector<FrameChroma>& frames, double from, double to) {
   Chroma c{};
-  const auto fr = spectralPeaks(a, 50, 2000);
-  if (fr.flatness > .45) return c;  // noise
-  for (const auto& p : fr.peaks) {
-    const double m = midiOf(p.hz) - tuningCents / 100, dev = m - std::round(m);
-    // Partials far from a semitone (inharmonic noise) count less.
-    const double w = p.mag * std::pow(std::cos(kPi * dev), 2) * fr.frameWeight[p.frame];
-    // Bass notes carry the harmony; upper partials add 3rds and 5ths that are not played.
-    const double bassBoost = p.hz < 300 ? 1.6 : p.hz < 700 ? 1.0 : .6;
-    c[size_t(pcOf(int(std::lround(m))))] += w * bassBoost;
+  for (const auto& f : frames) {
+    if (f.time < from || f.time > to || f.flatness > .35) continue;
+    const double w = std::sqrt(f.rms) * (f.percussive ? .3 : 1.0);
+    for (int i = 0; i < 12; ++i) c[i] += w * f.chroma[i];
   }
   const double sum = std::accumulate(c.begin(), c.end(), 0.0);
   if (sum > 0)
     for (auto& v : c) v /= sum;
   return c;
+}
+
+Chroma chromaOf(const Audio& a, double tuningCents) {
+  return averageChroma(frameChromas(a, tuningCents), -1, 1e9);
+}
+
+std::vector<KeySegment> trackKeys(const Audio& a, double tuningCents, double window, double hop) {
+  std::vector<KeySegment> segs;
+  const auto frames = frameChromas(a, tuningCents);
+  if (frames.empty()) return segs;
+  const double total = a.size() / a.rate;
+  window = std::clamp(window, 2.0, 60.0);
+  hop = std::clamp(hop, .5, window);
+  // Key scores for overlapping windows.
+  std::vector<double> centres;
+  std::vector<std::array<double, 24>> score;
+  std::vector<bool> silent;
+  for (double c = std::min(window / 2, total / 2); c <= total - std::min(window / 2, total / 2) + 1e-9; c += hop) {
+    const auto ch = averageChroma(frames, c - window / 2, c + window / 2);
+    std::array<double, 24> sc{};
+    const bool empty = std::accumulate(ch.begin(), ch.end(), 0.0) <= 0;
+    for (int t = 0; t < 12; ++t)
+      for (int mi = 0; mi < 2; ++mi)
+        sc[size_t(t * 2 + mi)] = empty ? 0 : .5 * pearson(ch, mi ? kKKMinor : kKKMajor, t) + .5 * pearson(ch, mi ? kTMinor : kTMajor, t);
+    centres.push_back(c);
+    score.push_back(sc);
+    silent.push_back(empty);
+    if (total <= window) break;
+  }
+  // Viterbi: a key change costs `penalty`, so short wobbles do not split the piece.
+  const double penalty = .35;
+  const size_t T = score.size();
+  std::vector<std::array<double, 24>> acc(T);
+  std::vector<std::array<int, 24>> from(T);
+  acc[0] = score[0];
+  for (size_t t = 1; t < T; ++t) {
+    int bestPrev = 0;
+    for (int k = 1; k < 24; ++k) if (acc[t - 1][k] > acc[t - 1][bestPrev]) bestPrev = k;
+    for (int k = 0; k < 24; ++k) {
+      const double stay = acc[t - 1][k], change = acc[t - 1][bestPrev] - penalty;
+      from[t][k] = stay >= change ? k : bestPrev;
+      acc[t][k] = std::max(stay, change) + score[t][k];
+    }
+  }
+  std::vector<int> path(T);
+  path[T - 1] = int(std::max_element(acc[T - 1].begin(), acc[T - 1].end()) - acc[T - 1].begin());
+  for (size_t t = T - 1; t > 0; --t) path[t - 1] = from[t][path[t]];
+  // Segments: boundaries halfway between window centres.
+  for (size_t t = 0; t < T; ++t) {
+    const double s0 = t == 0 ? 0 : .5 * (centres[t - 1] + centres[t]);
+    const double s1 = t + 1 == T ? total : .5 * (centres[t] + centres[t + 1]);
+    auto sorted = score[t];
+    std::sort(sorted.begin(), sorted.end(), std::greater<double>());
+    const double margin = score[t][size_t(path[t])] - (sorted[0] == score[t][size_t(path[t])] ? sorted[1] : sorted[0]);
+    if (!segs.empty() && segs.back().tonic == path[t] / 2 && segs.back().minor == (path[t] % 2 == 1)) {
+      auto& b = segs.back();
+      b.confidence = (b.confidence * (b.end - b.start) + std::max(0.0, margin) * (s1 - s0)) / (s1 - b.start);
+      b.end = s1;
+    } else {
+      segs.push_back({s0, s1, path[t] / 2, path[t] % 2 == 1, std::max(0.0, margin)});
+    }
+  }
+  // Passing keys shorter than half a window are transitions, not keys: split them between the neighbours.
+  const double minLen = std::max(4.0, window / 2);
+  for (bool changed = true; changed && segs.size() > 1;) {
+    changed = false;
+    for (size_t i = 0; i < segs.size(); ++i) {
+      if (segs[i].end - segs[i].start >= minLen) continue;
+      const double midT = .5 * (segs[i].start + segs[i].end);
+      if (i > 0 && i + 1 < segs.size()) { segs[i - 1].end = midT; segs[i + 1].start = midT; }
+      else if (i > 0) segs[i - 1].end = segs[i].end;
+      else segs[i + 1].start = segs[i].start;
+      segs.erase(segs.begin() + long(i));
+      for (size_t j = 1; j < segs.size(); ++j)
+        if (segs[j].tonic == segs[j - 1].tonic && segs[j].minor == segs[j - 1].minor) {
+          segs[j - 1].end = segs[j].end;
+          segs.erase(segs.begin() + long(j));
+          --j;
+        }
+      changed = true;
+      break;
+    }
+  }
+  return segs;
 }
 
 KeyEstimate estimateKey(const Chroma& c) {

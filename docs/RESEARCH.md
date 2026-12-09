@@ -43,3 +43,9 @@ Hall und Ducking gehören nicht hierher: dafür gibt es lz-defeedback.
 1. HPCP-Gewichtung (Obertöne 1–8, 0,6^(h−1)) und Verwerfen perkussiver Frames für die Tonart in dichten Mischungen.
 2. Tonart über die Zeit (Segmentierung), damit Pads Modulationen der Musik folgen.
 3. Signalsmith Stretch (MIT) für polyphones Stimmen statt Phasenvocoder.
+
+## Update 2026-12-09 (v0.6.0)
+- Tonart in dichten Mischungen: HPCP-artige Chroma je Frame (Whitening gegen den Pegel der Umgebung ±1/6 Oktave, nur herausragende Spitzen, Obertonsummation 0,6^(h−1) bis h=6, Wurzelkompression, perkussive Frames mit Spektralfluss > 3× Median zählen 0,3, verrauschte Frames gar nicht).
+- Gegenprobe an 6 echten Stücken (Projekt KfO, je 60 s, Original und um +2/+5 Halbtöne verschoben, keine Grundwahrheit vorhanden): neue Methode klarer (mittlerer Abstand ~0,16 statt ~0,08) und beide Hälften stimmen öfter überein (12/18 statt 10/18); Transpositionskonsistenz alt 6/6, neu 5/6 (orchestrales Suspense-Stück). Synthetische Kadenzen mit Schlagzeug: beide 6/6. Für eine echte Treffermessung fehlt ein Datensatz mit bekannten Tonarten (z. B. GiantSteps Key, CC-Lizenz) – nicht heruntergeladen.
+- Tonartverlauf: Fenster 8 s, Schritt 2 s, Viterbi mit Wechselstrafe 0,35, Abschnitte unter max(4 s, Fenster/2) werden den Nachbarn zugeschlagen.
+- Signalsmith Stretch 1.4.0 (MIT) eingebunden; Blockgröße 0,5 s statt 0,12 s, weil die Voreinstellung tiefe Töne bis 42 Cent falsch verschob.
