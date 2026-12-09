@@ -28,7 +28,15 @@ Optionen im Fenster:
 
 Analyse: 4 s Musik vor und nach dem Schnitt, gemischt aus allen gewählten Spuren. Ein Riser startet im Grundton davor und landet im Grundton danach. Clips mit Tempoänderung werden für die Analyse übersprungen. Die erzeugten WAVs liegen in `~/Documents/LZ Transition Designer/<Projekt>/` und im Media-Pool-Ordner `LZ Transitions`.
 
-Command line (used by the script): `lz_transition landing clip.wav G` (Landeton + nötige Verschiebung), `lz_transition retune in.wav 0.9 out.wav --varispeed --fps 25`, `lz_transition auto --before a.wav --after b.wav --type riser --duration 3 --snap --fps 25 --out fx.wav` prints a JSON line with the analysis, `hit` (seconds) and `hitFrames`.
+**Nur messen:** ändert nichts. Mit ausgewählten Audioclips misst es jeden Clip (mit seiner Pitch-Einstellung), ohne Auswahl die Musik 4 s vor und 4 s nach dem Playhead (alle Musikspuren gemischt, mit Pitch und Lautstärke der Clips). Angezeigt werden Landeton mit Abweichung in Cent und Verschiebung bis zum Zielton (✓ unter 0,1 Halbton), Tonart mit Einstufung sicher/wahrscheinlich/unsicher und den nächsten Kandidaten, Akkord, Stimmung gegen A = 440 Hz, Pegel und Tempo.
+
+**Tonerzeuger (Pads):** legt Pads in der Tonart der Musik unter einen Bereich (In/Out-Punkte, ausgewählte Clips oder ganze Timeline). Drei Schichten, jede auf einer eigenen Spur: `LZ Pad Grund` (Grundton und Quinte tief), `LZ Pad Akkord` (offene Lage), `LZ Pad Glanz` (zwei Oktaven höher, hell). Mit „Einzeln je Schnitt“ wird jede Schicht an den Schnitten auf V1 in einzelne Clips geteilt, die nahtlos aneinander liegen; jeder lässt sich löschen, stummschalten oder im Pegel ändern.
+- Tonart: automatisch gemessen (Bereichsmitte, höchstens 60 s) oder von Hand. „Stimmung der Musik übernehmen“ stimmt die Pads auf die gemessene Abweichung von 440 Hz.
+- Akkorde: Grundakkord halten · Akkordfolge mit Wechsel an den Schnitten (Moll i–VI–III–VII, Dur I–V–vi–IV) · eigene Akkorde, z. B. `Gm Eb Bb F`, `i VI III VII`, `Gm:4 Eb:2` (Sekunden nach dem Doppelpunkt; ohne Sekunden wechseln sie an den Schnitten). Deutsche Namen wie `Es`, `Fis`, `Hm7` gehen auch; `B` ist H, für B-Dur `Bb` schreiben.
+- Klang: Warm, Luftig, Chor, Glanz, Grundton (Drone), Glas. Pegel (Spitze der Summe aller Schichten), Bewegung, Ein- und Ausblenden. Neu erzeugen ersetzt die Pads im Bereich; „Neue Variante“ würfelt neu.
+- Klangerzeugung: PADsynth-Verfahren (jede Teilschwingung als schmales Rauschband, zufällige Phasen, eine inverse FFT, nahtlose Schleife), Akkordwechsel mit Equal-Power-Überblendung. Die Schichten addieren sich exakt zur Summe.
+
+Command line (used by the script): `lz_transition measure clip.wav G` (alles, was „Nur messen“ zeigt, als JSON), `lz_transition pad --chords "Gm Eb Bb F" --seconds 30 --preset warm --stems --cuts 8,16,24 --out pad.wav`, `lz_transition landing clip.wav G` (Landeton + nötige Verschiebung), `lz_transition retune in.wav 0.9 out.wav --varispeed --fps 25`, `lz_transition auto --before a.wav --after b.wav --type riser --duration 3 --snap --fps 25 --out fx.wav` prints a JSON line with the analysis, `hit` (seconds) and `hitFrames`.
 
 ## Fairlight plugin
 1. Add the plugin to a stereo audio track or bus that is processed throughout the cut. For a dedicated FX track, use a silent audio clip across the whole region if the host suspends empty tracks.

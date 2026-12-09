@@ -23,11 +23,20 @@ import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 TITLE = "LZ Transition Designer"
 FX_TRACK = "LZ FX"
 BIN_NAME = "LZ Transitions"
 PREFIX = "LZT_"
+PAD_PREFIX = "LZP_"
+PAD_BIN = "LZ Pads"
+PAD_TRACKS = [("base", "LZ Pad Grund"), ("chord", "LZ Pad Akkord"), ("shimmer", "LZ Pad Glanz")]
+PAD_PRESETS = [("warm", "Warm"), ("airy", "Luftig"), ("choir", "Chor"), ("shimmer", "Glanz"), ("drone", "Grundton (Drone)"), ("glass", "Glas")]
+PAD_RANGES = [("inout", "In/Out-Punkte der Timeline"), ("selection", "Ausgewählte Clips"), ("timeline", "Ganze Timeline")]
+PAD_CHORDS = [("hold", "Grundakkord halten"), ("cuts", "Akkordfolge, Wechsel an den Schnitten"), ("custom", "Eigene Akkorde (Feld unten)")]
+KEY_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "H"]
+MEASURE_SECONDS = 60.0
 RATE = 48000
 CONTEXT_SECONDS = 4.0
 TYPES = [
@@ -131,6 +140,19 @@ def find_cuts(timeline, scope, fps):
     return [nearest if abs(nearest - head) <= fps * 2 else head]
 
 
+def named_track(timeline, name, create=True):
+    for i in range(1, timeline.GetTrackCount("audio") + 1):
+        if timeline.GetTrackName("audio", i) == name:
+            return i
+    if not create:
+        return None
+    if not timeline.AddTrack("audio", "stereo"):
+        raise RuntimeError("Audiospur konnte nicht angelegt werden")
+    idx = timeline.GetTrackCount("audio")
+    timeline.SetTrackName("audio", idx, name)
+    return idx
+
+
 def fx_track_index(timeline, create=True):
     for i in range(1, timeline.GetTrackCount("audio") + 1):
         if timeline.GetTrackName("audio", i) == FX_TRACK:
@@ -145,10 +167,10 @@ def fx_track_index(timeline, create=True):
 
 
 def music_tracks(timeline, wanted):
-    fx = fx_track_index(timeline, create=False)
+    own = {FX_TRACK} | {name for _, name in PAD_TRACKS}
     out = []
     for i in range(1, timeline.GetTrackCount("audio") + 1):
-        if i == fx or not timeline.GetIsTrackEnabled("audio", i):
+        if timeline.GetTrackName("audio", i) in own or not timeline.GetIsTrackEnabled("audio", i):
             continue
         if wanted and i not in wanted:
             continue
@@ -181,9 +203,35 @@ def clip_fps_of(mpi, fallback):
         return fallback
 
 
-def decode(ffmpeg, path, start, seconds):
+def clip_pitch(item):
+    """Semitones of the clip's Pitch setting in the inspector (0 when off)."""
+    try:
+        p = item.GetProperties() or {}
+        if not p.get("AudioPitchEnabled", True):
+            return 0.0
+        return float(p.get("AudioPitchSemiTones", 0) or 0) + float(p.get("AudioPitchCents", 0) or 0) / 100.0
+    except Exception:
+        return 0.0
+
+
+def clip_gain_db(item):
+    try:
+        return float((item.GetProperties() or {}).get("AudioVolume", 0) or 0)
+    except Exception:
+        return 0.0
+
+
+def decode(ffmpeg, path, start, seconds, semitones=0.0, gain_db=0.0):
+    filters = []
+    if abs(semitones) > 0.004:
+        # Pitch like the clip's Pitch setting: resample for the pitch, atempo restores the length.
+        r = 2 ** (semitones / 12.0)
+        filters += ["aresample=%d" % RATE, "asetrate=%.3f" % (RATE * r), "aresample=%d" % RATE, "atempo=%.6f" % (1 / r)]
+    if abs(gain_db) > 0.01:
+        filters.append("volume=%.2fdB" % gain_db)
     cmd = [ffmpeg, "-v", "error", "-nostdin", "-ss", "%.6f" % max(0.0, start), "-t", "%.6f" % seconds,
-           "-i", path, "-map", "0:a:0?", "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"]
+           "-i", path, "-map", "0:a:0?"] + (["-af", ",".join(filters)] if filters else []) + [
+           "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
     data = array.array("f")
     data.frombytes(res.stdout[: len(res.stdout) // 4 * 4])
@@ -217,7 +265,7 @@ def render_window(timeline, tracks, ffmpeg, fps, t0, t1, log):
                 log("  A%d: %s hat Tempoänderung (%g %%), übersprungen" % (tr, item.GetName(), pct))
                 continue
             src = source_seconds(item, clip_fps_of(mpi, fps)) + (lo - a) / fps
-            pcm = decode(ffmpeg, path, src, (hi - lo) / fps)
+            pcm = decode(ffmpeg, path, src, (hi - lo) / fps, clip_pitch(item), clip_gain_db(item))
             off = int(round((lo - t0) / fps * RATE)) * 2
             for i in range(min(len(pcm), len(mix) - off)):
                 mix[off + i] += pcm[i]
@@ -458,6 +506,273 @@ def tune_items(opts, log=print):
     return changed
 
 
+# ---------------------------------------------------------------- shared helpers for measuring and pads
+def _context():
+    resolve = get_resolve()
+    if not resolve:
+        raise RuntimeError("DaVinci Resolve nicht erreichbar")
+    project = resolve.GetProjectManager().GetCurrentProject()
+    timeline = project.GetCurrentTimeline() if project else None
+    if not timeline:
+        raise RuntimeError("Keine Timeline geöffnet")
+    cli, ffmpeg = find_tool("lz_transition", "LZT_CLI"), find_tool("ffmpeg", "LZT_FFMPEG")
+    if not cli:
+        raise RuntimeError("lz_transition fehlt – install-resolve.sh ausführen")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg fehlt – macOS: brew install ffmpeg · Windows: winget install ffmpeg")
+    return project, timeline, cli, ffmpeg
+
+
+def run_json(args, timeout=300):
+    res = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    try:
+        info = json.loads(res.stdout.decode("utf-8", "replace").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        info = {"ok": False}
+    if not info.get("ok"):
+        info["error"] = res.stderr.decode("utf-8", "replace").strip() or "keine Antwort"
+    return info
+
+
+def key_text(info):
+    k = info.get("key")
+    if not k:
+        return "Tonart: nicht erkennbar"
+    c = k["confidence"]
+    level = "sicher" if c >= 0.12 else "wahrscheinlich" if c >= 0.05 else "unsicher"
+    alt = ", ".join(x["name"] for x in k.get("candidates", [])[1:3])
+    return "Tonart: %s (%s, Abstand %.2f; danach %s)" % (k["name"], level, c, alt)
+
+
+def measurement_text(info, target):
+    lines = []
+    land = info.get("landing")
+    if land:
+        lines.append("Landeton: %s · %.1f Hz · %+.0f Cent · bis %s: %+.2f Halbtöne%s" % (
+            land["note"], land["hz"], land["cents"], target, land["shift"], "  ✓ passt" if abs(land["shift"]) < 0.1 else ""))
+    else:
+        lines.append("Landeton: kein klarer Ton am Ende")
+    lines.append(key_text(info))
+    if info.get("chord"):
+        lines.append("Akkord: %s" % info["chord"]["name"])
+    t = info.get("tuning", {})
+    if t.get("confidence", 0) >= 0.3:
+        lines.append("Stimmung: %+.0f Cent gegen A = 440 Hz" % t["cents"])
+    extra = "Pegel: RMS %.1f dB · Spitze %.1f dB" % (info.get("rmsDb", -120), info.get("peakDb", -120))
+    if info.get("bpm", 0) > 0:
+        extra += " · %.0f BPM" % info["bpm"]
+    lines.append(extra)
+    return lines
+
+
+def measure_wav(cli, path, target):
+    return run_json([cli, "measure", path, target], timeout=120)
+
+
+# ---------------------------------------------------------------- "Nur messen"
+def measure_action(opts, log=print):
+    """Measures without changing anything: selected audio clips, otherwise the music around the playhead."""
+    project, timeline, cli, ffmpeg = _context()
+    target = opts.get("target", "G")
+    fps = frame_rate(timeline)
+    items = [i for i in (timeline.GetSelectedClips() or []) if i.GetTrackTypeAndIndex()[0] == "audio"]
+    tmp = tempfile.mkdtemp(prefix="lzt_")
+    results = []
+    try:
+        if items:
+            for item in items:
+                mpi = item.GetMediaPoolItem()
+                path = mpi.GetClipProperty("File Path") if mpi else ""
+                if not path or not os.path.isfile(path):
+                    log("%s: keine Quelldatei" % item.GetName())
+                    continue
+                seconds = min((item.GetEnd() - item.GetStart()) / fps, 300.0)
+                start = source_seconds(item, clip_fps_of(mpi, fps)) + (item.GetEnd() - item.GetStart()) / fps - seconds
+                wav = os.path.join(tmp, "clip.wav")
+                pitch = clip_pitch(item)
+                write_float_wav(wav, decode(ffmpeg, path, start, seconds, pitch))
+                info = measure_wav(cli, wav, target)
+                tr = item.GetTrackTypeAndIndex()[1]
+                log("<b>%s</b> (A%d, %s–%s)" % (item.GetName(), tr, frames_to_tc(item.GetStart(), fps), frames_to_tc(item.GetEnd(), fps)))
+                if not info.get("ok"):
+                    log("  Fehler: %s" % info.get("error"))
+                    continue
+                for line in measurement_text(info, target):
+                    log("  " + line)
+                if pitch:
+                    log("  (gemessen mit der Pitch-Einstellung des Clips: %+.2f Halbtöne)" % pitch)
+                results.append(info)
+        else:
+            tracks = music_tracks(timeline, opts.get("tracks"))
+            head = playhead_frame(timeline, fps)
+            ctx = CONTEXT_SECONDS * fps
+            log("Kein Clip ausgewählt – Musik am Playhead %s (A%s)" % (frames_to_tc(head, fps), ",A".join(map(str, tracks)) or "–"))
+            for label, (a, b) in (("davor", (head - ctx, head)), ("danach", (head, head + ctx))):
+                a = max(a, timeline.GetStartFrame())
+                if b <= a:
+                    continue
+                mix, used = render_window(timeline, tracks, ffmpeg, fps, a, b, log)
+                if not used:
+                    log("<b>%s</b>: keine Musik" % label)
+                    continue
+                wav = os.path.join(tmp, label + ".wav")
+                write_float_wav(wav, mix)
+                info = measure_wav(cli, wav, target)
+                log("<b>%s</b> (%s–%s)" % (label, frames_to_tc(a, fps), frames_to_tc(b, fps)))
+                for line in (measurement_text(info, target) if info.get("ok") else ["Fehler: %s" % info.get("error")]):
+                    log("  " + line)
+                results.append(info)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    log("Nur gemessen, nichts verändert.")
+    return results
+
+
+# ---------------------------------------------------------------- pad generator ("Tonerzeuger")
+def pad_range(timeline, how, fps):
+    start, end = timeline.GetStartFrame(), timeline.GetEndFrame()
+    if how == "inout":
+        marks = timeline.GetMarkInOut() or {}
+        m = marks.get("video") or marks.get("audio") or {}
+        if "in" not in m or "out" not in m:
+            raise RuntimeError("Keine In/Out-Punkte gesetzt (I und O in der Timeline)")
+        return start + int(m["in"]), start + int(m["out"]) + 1
+    if how == "selection":
+        sel = timeline.GetSelectedClips() or []
+        if not sel:
+            raise RuntimeError("Keine Clips ausgewählt")
+        return int(min(i.GetStart() for i in sel)), int(max(i.GetEnd() for i in sel))
+    return start, end
+
+
+def measure_range(timeline, tracks, ffmpeg, cli, fps, a, b, tmp, log):
+    """Key and tuning of the music in [a, b); at most MEASURE_SECONDS from the middle."""
+    span = MEASURE_SECONDS * fps
+    if b - a > span:
+        mid = (a + b) / 2
+        a, b = int(mid - span / 2), int(mid + span / 2)
+    mix, used = render_window(timeline, tracks, ffmpeg, fps, a, b, log)
+    if not used:
+        return None
+    wav = os.path.join(tmp, "range.wav")
+    write_float_wav(wav, mix)
+    info = measure_wav(cli, wav, "G")
+    return info if info.get("ok") else None
+
+
+def slice_wav(src, dst, first, count):
+    with wave.open(src, "rb") as r:
+        params = r.getparams()
+        r.setpos(min(first, r.getnframes()))
+        data = r.readframes(count)
+    with wave.open(dst, "wb") as w:
+        w.setparams(params)
+        w.writeframes(data)
+
+
+def generate_pads(opts, log=print):
+    project, timeline, cli, ffmpeg = _context()
+    fps = frame_rate(timeline)
+    a, b = pad_range(timeline, opts.get("range", "timeline"), fps)
+    if b - a < fps:
+        raise RuntimeError("Bereich kürzer als eine Sekunde")
+    seconds = (b - a) / fps
+    if seconds > 600:
+        raise RuntimeError("Bereich länger als 10 Minuten – In/Out-Punkte setzen")
+    tmp = tempfile.mkdtemp(prefix="lzp_")
+    try:
+        key, minor, cents = opts.get("key"), opts.get("minor", True), float(opts.get("cents", 0) or 0)
+        if key is None or key == "auto":
+            tracks = music_tracks(timeline, opts.get("tracks"))
+            info = measure_range(timeline, tracks, ffmpeg, cli, fps, a, b, tmp, log)
+            if not info or not info.get("key"):
+                raise RuntimeError("Tonart der Musik nicht messbar – Tonart von Hand wählen")
+            k = info["key"]
+            key, minor = KEY_NAMES[k["tonic"]], k["minor"]
+            log(key_text(info))
+            if not k.get("reliable"):
+                log("  Messung unsicher – bei Bedarf Tonart von Hand wählen")
+            if opts.get("follow_tuning", True) and info.get("tuning", {}).get("confidence", 0) >= 0.3:
+                cents = info["tuning"]["cents"]
+                log("  Stimmung der Musik übernommen: %+.0f Cent" % cents)
+        cuts = [c for c in video_cuts(timeline, only_v1=True) if a < c < b]
+        mode = opts.get("chords", "hold")
+        if mode == "custom":
+            chords = (opts.get("progression") or "").strip()
+            if not chords:
+                raise RuntimeError("Eigene Akkorde: z. B. „Gm Eb Bb F“ oder „i VI III VII“")
+        elif mode == "cuts":
+            chords = "i VI III VII" if minor else "I V vi IV"
+        else:
+            chords = "i" if minor else "I"
+        per_cut = mode == "cuts" or (mode == "custom" and opts.get("custom_at_cuts", True) and ":" not in chords)
+        layers = [l for l, _ in PAD_TRACKS if l in opts.get("layers", ["base", "chord", "shimmer"])]
+        if not layers:
+            raise RuntimeError("Keine Schicht gewählt")
+        outdir = os.path.join(os.path.expanduser("~"), "Documents", TITLE, project.GetName(), "Pads")
+        os.makedirs(outdir, exist_ok=True)
+        stamp = "%s_%d" % (frames_to_tc(a, fps).replace(":", "-"), int(time.time()))
+        out = os.path.join(outdir, "%spad_%s.wav" % (PAD_PREFIX, stamp))
+        args = [cli, "pad", "--chords", chords, "--key", key, "--minor" if minor else "--major",
+                "--seconds", "%.6f" % seconds, "--preset", opts.get("preset", "warm"), "--layers", ",".join(layers), "--stems",
+                "--cents", "%.2f" % cents, "--fade-in", str(opts.get("fade_in", 2.0)), "--fade-out", str(opts.get("fade_out", 3.0)),
+                "--gain", str(opts.get("gain", -18.0)), "--movement", str(opts.get("movement", 0.5)), "--seed", str(opts.get("seed", 1)),
+                "--out", out]
+        if per_cut and cuts:
+            args += ["--cuts", ",".join("%.6f" % ((c - a) / fps) for c in cuts)]
+        info = run_json(args, timeout=600)
+        if not info.get("ok"):
+            raise RuntimeError("Pad-Erzeugung: %s" % info.get("error"))
+        log("%s · %s · %.1f s · %s" % (keyName_de(key, minor), dict(PAD_PRESETS).get(info["preset"], info["preset"]), info["seconds"],
+                                        " → ".join(c["name"] for c in info["chords"][:12]) + (" …" if len(info["chords"]) > 12 else "")))
+        # One clip per section between cuts ("einzeln") or one clip per layer.
+        bounds = [a] + (cuts if opts.get("split", True) and cuts else []) + [b]
+        media_pool = project.GetMediaPool()
+        root = media_pool.GetRootFolder()
+        folder = next((f for f in (root.GetSubFolderList() or []) if f.GetName() == PAD_BIN), None) or media_pool.AddSubFolder(root, PAD_BIN)
+        placed = 0
+        for layer in layers:
+            stem = info.get("stems", {}).get(layer)
+            if not stem:
+                continue
+            track = named_track(timeline, dict(PAD_TRACKS)[layer])
+            old = [i for i in (timeline.GetItemListInTrack("audio", track) or [])
+                   if i.GetName().startswith(PAD_PREFIX) and i.GetStart() < b and i.GetEnd() > a]
+            if old:
+                timeline.DeleteClips(old, False)
+            files, records = [], []
+            for s0, s1 in zip(bounds, bounds[1:]):
+                f0 = int(round((s0 - a) / fps * RATE))
+                f1 = int(round((s1 - a) / fps * RATE))
+                part = stem[:-4] + "_%s.wav" % frames_to_tc(s0, fps).replace(":", "-") if len(bounds) > 2 else stem
+                if len(bounds) > 2:
+                    slice_wav(stem, part, f0, f1 - f0)
+                files.append(part)
+                records.append(s0)
+            media_pool.SetCurrentFolder(folder)
+            clips = media_pool.ImportMedia(files) or []
+            by_path = {c.GetClipProperty("File Path"): c for c in clips}
+            for path, rec in zip(files, records):
+                clip = by_path.get(path)
+                if not clip:
+                    log("  Import fehlgeschlagen: %s" % os.path.basename(path))
+                    continue
+                items = media_pool.AppendToTimeline([{"mediaPoolItem": clip, "mediaType": 2, "trackIndex": track, "recordFrame": rec}]) or []
+                for it in items:
+                    it.SetClipColor("Teal")
+                placed += len(items)
+            log("  %s: %d Clip(s)%s" % (dict(PAD_TRACKS)[layer], len(files), ", alte ersetzt" if old else ""))
+        log("Fertig: %d Pad-Clip(s) von %s bis %s. Dateien: %s" % (placed, frames_to_tc(a, fps), frames_to_tc(b, fps), outdir))
+        return placed
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def keyName_de(key, minor):  # noqa: N802
+    de = {"C": "C", "C#": "Cis", "D": "D", "Eb": "Es", "E": "E", "F": "F", "F#": "Fis", "G": "G", "Ab": "As", "A": "A", "Bb": "B", "H": "H"}
+    return "%s-%s" % (de.get(key, key), "Moll" if minor else "Dur")
+
+
 def frames_to_tc(frames, fps):
     nominal = int(round(fps))
     f = int(frames)
@@ -468,7 +783,7 @@ def frames_to_tc(frames, fps):
 def run_ui():
     ui = fusion.UIManager  # noqa: F821 – provided by Resolve
     disp = bmd.UIDispatcher(ui)  # noqa: F821
-    win = disp.AddWindow({"WindowTitle": TITLE, "ID": "LZT", "Geometry": [200, 200, 560, 720]}, ui.VGroup({"Spacing": 6}, [
+    win = disp.AddWindow({"WindowTitle": TITLE, "ID": "LZT", "Geometry": [200, 120, 600, 900]}, ui.VGroup({"Spacing": 6}, [
         ui.Label({"Text": "<b>LZ / Transition Designer</b> – Effekt passend zur Musik am Schnitt", "WordWrap": True}),
         ui.HGroup([ui.Label({"Text": "Typ", "Weight": 0.3}), ui.ComboBox({"ID": "Type"})]),
         ui.HGroup([ui.Label({"Text": "Länge (s)", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "Dur", "Minimum": 0.25, "Maximum": 30, "Value": 3, "SingleStep": 0.25})]),
@@ -477,7 +792,22 @@ def run_ui():
         ui.HGroup([ui.CheckBox({"ID": "Snap", "Text": "Länge auf Beats", "Checked": True}), ui.CheckBox({"ID": "Pad", "Text": "Pad danach"})]),
         ui.HGroup([ui.Button({"ID": "Go", "Text": "Erzeugen und platzieren"}), ui.Button({"ID": "Var", "Text": "Neue Variante"})]),
         ui.Label({"Text": "<b>Vorhandene Clips stimmen</b> – ausgewählte Audioclips landen auf dem Zielton", "WordWrap": True}),
-        ui.HGroup([ui.Label({"Text": "Zielton", "Weight": 0.3}), ui.ComboBox({"ID": "Target"}), ui.Button({"ID": "Tune", "Text": "Ausgewählte stimmen"})]),
+        ui.HGroup([ui.Label({"Text": "Zielton", "Weight": 0.3}), ui.ComboBox({"ID": "Target"}), ui.Button({"ID": "Measure", "Text": "Nur messen"}), ui.Button({"ID": "Tune", "Text": "Ausgewählte stimmen"})]),
+        ui.Label({"Text": "Nur messen: ausgewählte Audioclips, sonst die Musik 4 s vor und nach dem Playhead. Ändert nichts.", "WordWrap": True}),
+        ui.Label({"Text": "<b>Tonerzeuger</b> – Pads in der Tonart der Musik, je Schicht eine eigene Spur", "WordWrap": True}),
+        ui.HGroup([ui.Label({"Text": "Bereich", "Weight": 0.3}), ui.ComboBox({"ID": "PRange"})]),
+        ui.HGroup([ui.Label({"Text": "Tonart", "Weight": 0.3}), ui.ComboBox({"ID": "PKey"}), ui.ComboBox({"ID": "PMode"})]),
+        ui.HGroup([ui.Label({"Text": "Akkorde", "Weight": 0.3}), ui.ComboBox({"ID": "PChords"})]),
+        ui.HGroup([ui.Label({"Text": "Eigene Akkorde", "Weight": 0.3}), ui.LineEdit({"ID": "PProg", "PlaceholderText": "Gm Eb Bb F · i VI III VII · Gm:4 Eb:2"})]),
+        ui.HGroup([ui.Label({"Text": "Klang", "Weight": 0.3}), ui.ComboBox({"ID": "PPreset"})]),
+        ui.HGroup([ui.CheckBox({"ID": "LBase", "Text": "Grund", "Checked": True}), ui.CheckBox({"ID": "LChord", "Text": "Akkord", "Checked": True}),
+                   ui.CheckBox({"ID": "LShim", "Text": "Glanz", "Checked": True}), ui.CheckBox({"ID": "PSplit", "Text": "Einzeln je Schnitt", "Checked": True})]),
+        ui.HGroup([ui.Label({"Text": "Pegel dB", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "PGain", "Minimum": -40, "Maximum": -3, "Value": -18, "SingleStep": 1}),
+                   ui.Label({"Text": "Bewegung", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "PMove", "Minimum": 0, "Maximum": 1, "Value": 0.5, "SingleStep": 0.1})]),
+        ui.HGroup([ui.Label({"Text": "Einblenden s", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "PIn", "Minimum": 0, "Maximum": 20, "Value": 2, "SingleStep": 0.5}),
+                   ui.Label({"Text": "Ausblenden s", "Weight": 0.3}), ui.DoubleSpinBox({"ID": "POut", "Minimum": 0, "Maximum": 20, "Value": 3, "SingleStep": 0.5})]),
+        ui.HGroup([ui.CheckBox({"ID": "PTune", "Text": "Stimmung der Musik übernehmen", "Checked": True}),
+                   ui.Button({"ID": "Pads", "Text": "Pads erzeugen"}), ui.Button({"ID": "PVar", "Text": "Neue Variante"})]),
         ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 2}),
     ]))
     itm = win.GetItems()
@@ -488,7 +818,19 @@ def run_ui():
     for n in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "H"]:
         itm["Target"].AddItem(n)
     itm["Target"].CurrentIndex = 7
-    state = {"seed": 42}
+    for _, label in PAD_RANGES:
+        itm["PRange"].AddItem(label)
+    itm["PRange"].CurrentIndex = 2
+    itm["PKey"].AddItem("Automatisch (gemessen)")
+    for n in KEY_NAMES:
+        itm["PKey"].AddItem(n)
+    itm["PMode"].AddItem("Moll")
+    itm["PMode"].AddItem("Dur")
+    for _, label in PAD_CHORDS:
+        itm["PChords"].AddItem(label)
+    for _, label in PAD_PRESETS:
+        itm["PPreset"].AddItem(label)
+    state = {"seed": 42, "padSeed": 1}
 
     def log(msg):
         itm["Log"].Append(msg)
@@ -519,6 +861,48 @@ def run_ui():
         except Exception as e:
             log("Fehler: %s" % e)
 
+    def tracks_or_log():
+        try:
+            return [int(x) for x in itm["Tracks"].Text.replace(" ", "").split(",") if x]
+        except ValueError:
+            log("Musikspuren: Nummern mit Komma, z. B. 2,3")
+            return None
+
+    def measure(_=None):
+        itm["Log"].PlainText = ""
+        wanted = tracks_or_log()
+        if wanted is None:
+            return
+        try:
+            measure_action({"target": itm["Target"].CurrentText, "tracks": wanted}, log)
+        except Exception as e:
+            log("Fehler: %s" % e)
+
+    def pads(_=None):
+        itm["Log"].PlainText = ""
+        wanted = tracks_or_log()
+        if wanted is None:
+            return
+        layers = [l for l, box in (("base", "LBase"), ("chord", "LChord"), ("shimmer", "LShim")) if itm[box].Checked]
+        opts = {"range": PAD_RANGES[itm["PRange"].CurrentIndex][0],
+                "key": "auto" if itm["PKey"].CurrentIndex == 0 else itm["PKey"].CurrentText,
+                "minor": itm["PMode"].CurrentIndex == 0, "chords": PAD_CHORDS[itm["PChords"].CurrentIndex][0],
+                "progression": itm["PProg"].Text, "preset": PAD_PRESETS[itm["PPreset"].CurrentIndex][0], "layers": layers,
+                "split": itm["PSplit"].Checked, "gain": itm["PGain"].Value, "movement": itm["PMove"].Value,
+                "fade_in": itm["PIn"].Value, "fade_out": itm["POut"].Value, "follow_tuning": itm["PTune"].Checked,
+                "tracks": wanted, "seed": state["padSeed"]}
+        try:
+            generate_pads(opts, log)
+        except Exception as e:
+            log("Fehler: %s" % e)
+
+    def pad_variant(ev):
+        state["padSeed"] += 1
+        pads(ev)
+
+    win.On.Measure.Clicked = measure
+    win.On.Pads.Clicked = pads
+    win.On.PVar.Clicked = pad_variant
     win.On.Tune.Clicked = tune
     win.On.LZT.Close = lambda ev: disp.ExitLoop()
     win.On.Go.Clicked = run
@@ -533,4 +917,5 @@ if __name__ == "__main__" or "fusion" in globals():
         run_ui()
     else:
         opts = json.loads(os.environ.get("LZT_OPTS", "{}"))
-        (tune_items if opts.get("action") == "tune" else generate)(opts)
+        actions = {"tune": tune_items, "measure": measure_action, "pads": generate_pads}
+        actions.get(opts.get("action"), generate)(opts)

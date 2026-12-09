@@ -1,5 +1,6 @@
 #include "Dsp.h"
 #include "ContextCapture.h"
+#include "Tonal.h"
 #include <cmath>
 #include <iostream>
 #include <random>
@@ -36,4 +37,27 @@ for(auto mode:{Mode::Downer,Mode::Impact,Mode::SubDrop,Mode::Swell,Mode::Braam,M
  auto lp=landingPitch(land);std::cout<<"Landing "<<lp.hz<<" Hz conf "<<lp.confidence<<"\n";check(lp.hz>0&&std::abs(lp.midi-midi_of(46.25))<.1,"landing tone of noisy sub (F#1)");
  Audio decay=sine(440,4);for(size_t i=size_t(48000*3);i<decay.size();++i)decay.l[i]=decay.r[i]=0;check(std::abs(landingPitch(decay).hz-440)<1,"landing tone before silence");}
 {auto v=varispeed(sine(220,1),2,48000);check(std::abs(endPitch(v).hz-220*std::exp2(2/12.))<1.5&&std::abs(double(v.size())-48000/std::exp2(2/12.))<2,"varispeed raises pitch, shortens");}
+{ // key, chord, tuning, progression, pad generator
+ auto chordAudio=[](std::vector<std::vector<int>> seq,double each,double cents){Audio a;size_t n=size_t(each*a.rate);for(auto& notes:seq)for(size_t i=0;i<n;i++){double v=0;for(int m:notes)for(int h=1;h<=4;h++)v+=.12/h*std::sin(6.283185307179586*440*std::exp2((m-69+cents/100.)/12.)*h*i/a.rate);a.l.push_back(float(v));a.r.push_back(float(v));}return a;};
+ // G minor: Gm Cm D Gm, C major: C F G C (bass + triad)
+ auto gm=chordAudio({{43,55,58,62},{48,60,63,67},{50,62,66,69},{43,55,58,62}},1.5,0);
+ auto k=estimateKey(chromaOf(gm));std::cout<<"Key "<<keyName(k.tonic,k.minor)<<" conf "<<k.confidence<<"\n";check(k.tonic==7&&k.minor,"G minor cadence key");
+ auto cm=chordAudio({{48,60,64,67},{41,57,60,65},{43,55,59,62},{48,60,64,67}},1.5,0);
+ auto k2=estimateKey(chromaOf(cm));std::cout<<"Key "<<keyName(k2.tonic,k2.minor)<<" conf "<<k2.confidence<<"\n";check(k2.tonic==0&&!k2.minor,"C major cadence key");
+ auto eb=chordAudio({{39,51,55,58}},3,0);auto ch=estimateChord(chromaOf(eb));std::cout<<"Chord "<<chordName({ch.root,ch.quality})<<"\n";check(ch.root==3&&ch.quality==Quality::Major,"Eb major chord");
+ auto sharp=chordAudio({{43,55,58,62}},3,22);auto tu=estimateTuning(sharp);std::cout<<"Tuning "<<tu.cents<<" conf "<<tu.confidence<<"\n";check(std::abs(tu.cents-22)<4&&tu.confidence>.5,"tuning +22 cents");
+ auto pr=parseProgression("i VI III VII",7,true);check(pr.size()==4&&chordName(pr[0].chord)=="Gm"&&chordName(pr[1].chord)=="Eb"&&chordName(pr[2].chord)=="Bb"&&chordName(pr[3].chord)=="F","i VI III VII in G minor");
+ auto pr2=parseProgression("Gm:4, Es:2 Hm7 Fsus4",0,false);check(pr2.size()==4&&pr2[0].seconds==4&&pr2[1].chord.root==3&&chordName(pr2[2].chord)=="Hm7"&&chordName(pr2[3].chord)=="Fsus4","chord names with seconds");
+ bool threw=false;try{parseProgression("Xq");}catch(const std::exception&){threw=true;}check(threw,"bad chord rejected");
+ PadSettings ps;ps.progression=parseProgression("Gm Eb");ps.seconds=8;ps.gainDb=-12;ps.preset=PadPreset::Warm;
+ auto pad2=renderPad(ps);check(pad2.mix.size()==size_t(8*48000)&&!pad2.base.empty()&&!pad2.chord.empty()&&!pad2.shimmer.empty(),"pad length and stems");
+ double peak=0,err=0;for(size_t i=0;i<pad2.mix.size();i++){peak=std::max({peak,double(std::abs(pad2.mix.l[i])),double(std::abs(pad2.mix.r[i]))});err=std::max(err,double(std::abs(pad2.mix.l[i]-pad2.base.l[i]-pad2.chord.l[i]-pad2.shimmer.l[i])));}
+ check(std::abs(20*std::log10(peak)+12)<.2,"pad peak at -12 dBFS");check(err<1e-5,"stems add up to the mix");
+ PadSettings one;one.progression=parseProgression("Gm");one.seconds=6;one.tuningCents=30;auto pg=renderPad(one).mix;
+ auto mg=measure(pg);std::cout<<"Pad measure: key "<<keyName(mg.key.tonic,mg.key.minor)<<" chord "<<chordName({mg.chord.root,mg.chord.quality})<<" tuning "<<mg.tuning.cents<<"\n";
+ check(mg.chord.root==7&&mg.chord.quality==Quality::Minor,"generated Gm pad measures as Gm");check(std::abs(mg.tuning.cents-30)<6,"pad follows tuning");
+ for(auto pre:{PadPreset::Airy,PadPreset::Choir,PadPreset::Shimmer,PadPreset::Drone,PadPreset::Glass}){PadSettings q=one;q.preset=pre;q.tuningCents=0;auto r=renderPad(q).mix;for(auto v:r.l)if(!std::isfinite(v)||std::abs(v)>1)throw std::runtime_error("pad preset invalid");}
+ check(true,"all pad presets finite");
+ Audio silence;silence.l.assign(48000,0.f);silence.r=silence.l;check(measure(silence).key.tonic<0,"silence has no key");
+}
 if(argc>1){writeWav(tr,std::string(argv[1])+"/G-minor-transition.wav");writeWav(pad,std::string(argv[1])+"/G-minor-pad.wav");writeWav(b,std::string(argv[1])+"/C-to-G-test.wav");writeWav(a,std::string(argv[1])+"/C-original-test.wav");} }
