@@ -81,6 +81,7 @@ ContextAnalysis analyzeContext(const Audio& a){
   }
  }
  if(!weight)return out;out.brightness=std::clamp(totalBright/weight,0.,1.);
+ {auto t=estimateTempo(a);out.bpm=t.first;out.bpmConfidence=t.second;}
  auto guess=padRoot(a);double sumChroma=std::accumulate(chroma.begin(),chroma.end(),0.);
  if(guess.note<0||guess.confidence<.12||totalFlat/weight>.40||sumChroma<.1)return out;
  auto sorted=chroma;std::sort(sorted.begin(),sorted.end(),std::greater<double>());
@@ -90,8 +91,56 @@ ContextAnalysis analyzeContext(const Audio& a){
  if(std::max(minor,major)>base*.16&&std::abs(minor-major)>base*.08)out.chord=minor>major?1:2;
  return out;
 }
+std::pair<double,double> estimateTempo(const Audio& a){
+ if(a.empty()||a.rate<8000)return {0,0};
+ const size_t hop=size_t(std::lround(a.rate*.01)),win=hop*2; // 100 frames per second
+ auto x=monoDown(a,1);if(x.size()<win*50)return {0,0};
+ // Band-split onset strength: rectified log-energy rise in low and high bands.
+ std::vector<double> onset;double lowPrev=0,highPrev=0,lp=0;
+ std::vector<double> low(x.size()),high(x.size());double k=1-std::exp(-2*pi*200/a.rate);
+ for(size_t i=0;i<x.size();++i){lp+=k*(x[i]-lp);low[i]=lp;high[i]=x[i]-lp;}
+ for(size_t f=0;f+win<=x.size();f+=hop){double el=0,eh=0;for(size_t j=0;j<win;++j){el+=low[f+j]*low[f+j];eh+=high[f+j]*high[f+j];}
+  el=std::log(1e-9+el/win);eh=std::log(1e-9+eh/win);
+  onset.push_back(f?std::max(0.,el-lowPrev)+std::max(0.,eh-highPrev):0.);lowPrev=el;highPrev=eh;}
+ double mean=std::accumulate(onset.begin(),onset.end(),0.)/onset.size();
+ // Steady tones and drones have almost no energy rises: no pulse to follow.
+ double peak=*std::max_element(onset.begin(),onset.end());if(mean<.03||peak<.5)return {0,0};
+ for(auto& v:onset)v=std::max(0.,v-mean);
+ double zero=0;for(auto v:onset)zero+=v*v;if(zero<1e-9)return {0,0};
+ const double fps=a.rate/hop;int minLag=int(std::floor(fps*60/180)),maxLag=int(std::ceil(fps*60/70));
+ if(size_t(maxLag*2)>=onset.size())return {0,0};
+ auto ac=[&](int lag){double v=0;for(size_t i=lag;i<onset.size();++i)v+=onset[i]*onset[i-lag];return v/(onset.size()-lag);};
+ std::vector<double> r(maxLag*2+2,0.);for(int l=minLag/2;l<=maxLag*2&&size_t(l)<onset.size()/2;++l)r[l]=ac(l);
+ int best=0;double bestScore=0;
+ for(int l=minLag;l<=maxLag;++l){double sc=r[l]+.5*r[std::min<int>(l*2,int(r.size())-1)]+.25*r[l/2];if(sc>bestScore){bestScore=sc;best=l;}}
+ if(!best)return {0,0};
+ double lag=best;if(best>minLag&&best<maxLag){double y0=r[best-1],y1=r[best],y2=r[best+1],den=y0-2*y1+y2;if(std::abs(den)>1e-12)lag+=std::clamp(.5*(y0-y2)/den,-.5,.5);}
+ double conf=std::clamp(r[best]/(zero/onset.size()),0.,1.);
+ return {60*fps/lag,conf};
+}
+double snapToBeats(double seconds,double bpm){
+ if(bpm<=0)return seconds;double beat=60/bpm,best=seconds,err=1e9;
+ for(int n:{1,2,4,8,16}){double d=n*beat;if(d<.25||d>30)continue;double e=std::abs(std::log(d/seconds));if(e<err){err=e;best=d;}}
+ return best;
+}
+double hitOffset(const Settings& s,double d,double sourceSeconds){
+ switch(s.mode){
+ case Mode::Pad:case Mode::Impact:case Mode::SubDrop:case Mode::Braam:case Mode::Downer:return 0.;
+ case Mode::Swoosh:case Mode::Swell:return d*.5;
+ case Mode::Transition:{Settings fx=s;fx.mode=s.transitionType;
+  if(fx.mode==Mode::Tune||fx.mode==Mode::Pad||fx.mode==Mode::Transition)fx.mode=Mode::Riser;
+  double len=sourceSeconds>0?sourceSeconds:s.duration;return std::min(d,hitOffset(fx,len));}
+ default:return d;
+ }
+}
 Settings matchContext(Settings s,const ContextAnalysis& before,const ContextAnalysis& after){
  s.startRoot=before.tonal()?before.root:-1;
+ // The FX leads into the cut, so the tempo of the music before it decides the length.
+ const ContextAnalysis& pulse=before.rhythmic()?before:after;
+ if(s.snapBeats&&pulse.rhythmic())s.duration=snapToBeats(s.duration,pulse.bpm);
+ // Bright music gets more air; dark music gets more tone.
+ double bright=std::max(before.brightness,after.brightness);
+ if(bright>0){s.air=std::clamp(.25+bright*1.6,.2,.85);}
  if(after.tonal()){s.root=after.root;if(after.chord)s.chord=after.chord;}
  else if(before.tonal()){s.root=before.root;if(before.chord)s.chord=before.chord;}
  // Reference level informs the FX gain; never normalize silence into a loud effect.

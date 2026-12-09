@@ -22,4 +22,13 @@ cap.ingest(48000,gTone.l.data(),gTone.r.data(),gTone.size());
 check(cap.complete()&&cap.usable(),"capture exact before and after");
 auto pair=cap.split();check(analyzeContext(pair.first).root==0&&analyzeContext(pair.second).root==7,"capture split at host cut");
 for(auto mode:{Mode::Downer,Mode::Impact,Mode::SubDrop,Mode::Swell,Mode::Braam,Mode::ReverseImpact}){Settings fx;fx.mode=mode;fx.duration=1;auto sample=generate(fx);check(sample.size()==48000,"new transition type duration");for(auto v:sample.l)if(!std::isfinite(v))throw std::runtime_error("invalid effect");}
+{Audio clicks;clicks.l.assign(size_t(48000*6),0.f);std::mt19937 g2(3);std::uniform_real_distribution<float> n2(-1,1);
+ for(int beat=0;beat<12;++beat){size_t at=size_t(beat*.5*48000);for(size_t i=0;i<2400&&at+i<clicks.l.size();++i)clicks.l[at+i]=float(.7*std::exp(-double(i)/300.)*n2(g2));}
+ clicks.r=clicks.l;auto t=estimateTempo(clicks);std::cout<<"Tempo "<<t.first<<" conf "<<t.second<<"\n";
+ check(std::abs(t.first-120)<3&&t.second>=.3,"120 BPM click tempo");
+ Audio quiet;quiet.l.assign(48000*5,0.f);quiet.r=quiet.l;check(estimateTempo(quiet).first==0,"silence has no tempo");check(estimateTempo(sine(261.625565,5)).first==0,"steady tone has no tempo");
+ check(std::abs(snapToBeats(2.5,120)-2)<1e-9&&std::abs(snapToBeats(3,120)-4)<1e-9,"snap to whole beats");
+ ContextAnalysis beat;beat.bpm=120;beat.bpmConfidence=.8;Settings sn;sn.duration=2.5;sn.snapBeats=true;
+ check(std::abs(matchContext(sn,beat,{}).duration-2)<1e-9,"riser length follows tempo before cut");
+ Settings h;h.mode=Mode::Riser;check(hitOffset(h,3)==3,"riser hit at end");h.mode=Mode::Impact;check(hitOffset(h,3)==0,"impact hit at start");h.mode=Mode::Swoosh;check(hitOffset(h,3)==1.5,"swoosh hit centred");h.mode=Mode::Transition;h.transitionType=Mode::Swoosh;h.duration=3;check(hitOffset(h,8)==1.5,"swoosh+pad hit in swoosh centre");h.transitionType=Mode::Riser;check(hitOffset(h,8)==3,"riser+pad hit at riser end");}
 if(argc>1){writeWav(tr,std::string(argv[1])+"/G-minor-transition.wav");writeWav(pad,std::string(argv[1])+"/G-minor-pad.wav");writeWav(b,std::string(argv[1])+"/C-to-G-test.wav");writeWav(a,std::string(argv[1])+"/C-original-test.wav");} }
