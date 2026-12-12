@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(LZTransitionDesigner VERSION 0.6.0 LANGUAGES C CXX)
+project(LZTransitionDesigner VERSION 0.7.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(lz_dsp STATIC Source/Dsp.cpp Source/Tonal.cpp)
@@ -30,4 +30,11 @@ if(LZ_BUILD_PLUGIN)
   target_sources(LZTransitionDesigner PRIVATE Source/Plugin.cpp)
   target_compile_definitions(LZTransitionDesigner PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_MP3AUDIOFORMAT=1)
   target_link_libraries(LZTransitionDesigner PRIVATE lz_dsp juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+endif()
+if(APPLE AND LZ_BUILD_PLUGIN)
+  # Linker signatures alone don't seal bundle resources on Apple Silicon.
+  foreach(target LZTransitionDesigner_Standalone LZTransitionDesigner_VST3 LZTransitionDesigner_AU)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND /usr/bin/codesign --force --sign - "$<TARGET_BUNDLE_DIR:${target}>" VERBATIM)
+  endforeach()
 endif()

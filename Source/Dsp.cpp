@@ -11,6 +11,17 @@
 #include <random>
 #include <stdexcept>
 namespace lz {
+double Sweep::phase(double time) const {
+ if(peak==.5 && attack==.5 && release==.5)return time;
+ const double mid=std::clamp(peak,.08,.92);
+ const bool first=time<mid;
+ const double x=first?time/mid:(time-mid)/(1-mid);
+ // A rational curve maps the two draggable shoulder positions to 25% / 75%.
+ const double k=std::clamp(first?attack:release,.1,.9);
+ const double progress=x*(1-k)/(x*(1-k)+(1-x)*k);
+ return (first?0.:.5)+.5*progress;
+}
+
 namespace {
 constexpr double pi=3.14159265358979323846;
 using C=std::complex<double>;
@@ -30,7 +41,7 @@ Audio padVoice(const Settings& s,double sr){ // pads use the PADsynth engine of 
  PadSettings p;p.progression={{Chord{pc(s.root),s.chord==0?Quality::Power:s.chord==2?Quality::Major:Quality::Minor},0}};
  p.seconds=std::clamp(s.padSeconds,.5,60.);p.fadeIn=std::min(.8,p.seconds/4);p.fadeOut=std::min(.8,p.seconds/4);p.octave=s.octave;p.seed=s.seed;p.gainDb=-3;
  return renderPad(p,sr).mix;}
-Audio synth(const Settings& s,double sr){if(s.mode==Mode::Pad)return padVoice(s,sr);Audio a;a.rate=sr;double duration=s.mode==Mode::Pad?s.padSeconds:s.duration;size_t n=size_t(std::clamp(duration,.25,60.)*sr);a.l.resize(n);a.r.resize(n);double root=hz((s.octave+1)*12+pc(s.root));std::mt19937 rng(s.seed);std::uniform_real_distribution<double> rnd(-1,1);double phase=0,phase2=0,lp[2]={},lpSlow[2]={};std::array<double,5> notes={0.,s.chord==2?4.:3.,7.,12.,19.};int count=s.chord==0?1:5;for(size_t i=0;i<n;i++){double t=i/sr,u=double(i)/std::max<size_t>(1,n-1),env=0;double cut=0; if(s.mode==Mode::Pad){env=smooth(t/.8)*smooth((duration-t)/.8);cut=1300;}else if(s.mode==Mode::Riser){env=std::pow(u,1.6)*smooth((1-u)/.022);cut=180+9500*std::pow(u,2.4);}else{env=std::pow(std::sin(pi*u),1.25);cut=250+8500*std::pow(std::sin(pi*u),1.6);}// The generated riser begins on the previous musical root and lands on the next.
+Audio synth(const Settings& s,double sr){if(s.mode==Mode::Pad)return padVoice(s,sr);Audio a;a.rate=sr;double duration=s.mode==Mode::Pad?s.padSeconds:s.duration;size_t n=size_t(std::clamp(duration,.25,60.)*sr);a.l.resize(n);a.r.resize(n);double root=hz((s.octave+1)*12+pc(s.root));std::mt19937 rng(s.seed);std::uniform_real_distribution<double> rnd(-1,1);double phase=0,phase2=0,lp[2]={},lpSlow[2]={};std::array<double,5> notes={0.,s.chord==2?4.:3.,7.,12.,19.};int count=s.chord==0?1:5;for(size_t i=0;i<n;i++){double t=i/sr,u=s.sweep.phase(double(i)/std::max<size_t>(1,n-1)),env=0;double cut=0; if(s.mode==Mode::Pad){env=smooth(t/.8)*smooth((duration-t)/.8);cut=1300;}else if(s.mode==Mode::Riser){env=std::pow(u,1.6)*smooth((1-u)/.022);cut=180+9500*std::pow(u,2.4);}else{env=std::pow(std::sin(pi*u),1.25);cut=250+8500*std::pow(std::sin(pi*u),1.6);}// The generated riser begins on the previous musical root and lands on the next.
  double startSemi=s.startRoot<0?-24.:-24.+std::remainder(double(pc(s.startRoot)-pc(s.root)),12.);
  double glide=0;
  switch(s.mode){
@@ -44,6 +55,10 @@ Audio synth(const Settings& s,double sr){if(s.mode==Mode::Pad)return padVoice(s,
  case Mode::ReverseImpact: env=std::exp(-9*(1-u))*smooth((1-u)/.008);cut=250+7000*std::pow(u,3);glide=-1.5*(1-u);break;
  default:break;
  }
+ // The vertical handle changes spectral brightness and pitch excursion.
+ const double colour=std::clamp(s.sweep.colour,0.,1.)-.5;
+ cut=std::min(sr*.45,cut*std::exp2(colour*3));
+ if(s.mode==Mode::Swoosh)glide*=std::exp2(colour*2);
  double f=root*std::exp2(glide);phase+=2*pi*f/sr;phase2+=2*pi*f*1.003/sr;for(int c=0;c<2;c++){double x=rnd(rng);lp[c]+=(1-std::exp(-2*pi*cut/sr))*(x-lp[c]);lpSlow[c]+=.025*(x-lpSlow[c]);double noise=lp[c]-.75*lpSlow[c];double tonal=0;if(s.mode==Mode::Pad){for(int j=0;j<count;j++){double fj=root*std::exp2(notes[j]/12.);double dt=c==0?.9985:1.0015;double p=2*pi*fj*t*dt+j*1.1;double mod=.74+.26*std::sin(2*pi*(.10+j*.047)*t+c*.8+j);tonal+=mod*(std::sin(p)+.24*std::sin(2*p+.6)+.08*std::sin(3*p))/std::sqrt(double(count));}tonal*=.32;}else tonal=.56*std::sin(c?phase2:phase)+.17*std::sin(2*phase+c*.2);if(s.mode==Mode::SubDrop)tonal=.82*std::sin(c?phase2:phase);
  else if(s.mode==Mode::Braam)tonal=.44*std::sin(phase)+.27*std::sin(2*phase)+.14*std::sin(3*phase)+.08*std::sin(5*phase);
  double tone=s.mode==Mode::Swoosh?s.tone*.14:s.tone;
@@ -148,10 +163,10 @@ double snapToBeats(double seconds,double bpm){
 double hitOffset(const Settings& s,double d,double sourceSeconds){
  switch(s.mode){
  case Mode::Pad:case Mode::Impact:case Mode::SubDrop:case Mode::Braam:case Mode::Downer:return 0.;
- case Mode::Swoosh:case Mode::Swell:return d*.5;
+ case Mode::Swoosh:case Mode::Swell:return d*(sourceSeconds>0?.5:std::clamp(s.sweep.peak,.08,.92));
  case Mode::Transition:{Settings fx=s;fx.mode=s.transitionType;
   if(fx.mode==Mode::Tune||fx.mode==Mode::Pad||fx.mode==Mode::Transition)fx.mode=Mode::Riser;
-  double len=sourceSeconds>0?sourceSeconds:s.duration;return std::min(d,hitOffset(fx,len));}
+  double len=sourceSeconds>0?sourceSeconds:s.duration;return std::min(d,hitOffset(fx,len,sourceSeconds));}
  default:return d;
  }
 }
@@ -189,8 +204,51 @@ Audio shift(const Audio& a,double semi){
  std::vector<const float*> in{a.l.data(),right.data()};std::vector<float*> out{o.l.data(),o.r.data()};
  if(!st.exact(in,n,out,n))return shiftVocoder(a,semi);
  return o;}
-Audio generate(const Settings& s,double rate){auto a=synth(s,rate);limit(a,s.gain);return a;}
-Audio render(const Settings& s,const Audio& source,const Audio& pad,double rate){if(s.mode==Mode::Tune){auto a=shift(resample(source,rate),correction(endPitch(source),s.root));limit(a,s.gain);return a;}if(s.mode!=Mode::Transition)return generate(s,rate);Settings r=s;r.mode=s.transitionType; if(r.mode==Mode::Tune||r.mode==Mode::Pad||r.mode==Mode::Transition)r.mode=Mode::Riser;Audio a=source.empty()?synth(r,rate):shift(resample(source,rate),correction(endPitch(source),s.root));Settings p=s;p.mode=Mode::Pad;Audio b=pad.empty()?synth(p,rate):resample(pad,rate);if(a.empty()||b.empty())return a; // overlap transition with pad
- size_t overlap=std::min({a.size()/2,b.size()/2,size_t(std::max(0.,s.blend)*rate)});size_t start=a.size()-overlap;Audio o;o.rate=rate;o.l.resize(start+b.size());o.r.resize(o.l.size());for(size_t i=0;i<o.size();i++){double u=overlap?std::clamp(double(i)-start,0.,double(overlap))/overlap:1.;double ga=i<start?1:std::cos(pi*.5*u),gb=i<start?0:std::sin(pi*.5*u);size_t j=i>=start?i-start:0;for(int c=0;c<2;c++){auto& x=c?a.r:a.l;auto& y=c?b.r:b.l;auto& z=c?o.r:o.l;z[i]=float((i<x.size()?ga*x[i]:0)+(i>=start&&j<y.size()?gb*y[j]:0));}}limit(o,s.gain);return o;}
-void writeWav(const Audio& a,const std::string& path){std::ofstream f(std::filesystem::u8path(path),std::ios::binary);if(!f)throw std::runtime_error("Cannot write WAV");auto w=[&](uint32_t x,int n){for(int i=0;i<n;i++)f.put(char((x>>(8*i))&255));};uint32_t bytes=uint32_t(a.size()*6);f.write("RIFF",4);w(36+bytes,4);f.write("WAVEfmt ",8);w(16,4);w(1,2);w(2,2);w(uint32_t(a.rate),4);w(uint32_t(a.rate)*6,4);w(6,2);w(24,2);f.write("data",4);w(bytes,4);for(size_t i=0;i<a.size();i++)for(int c=0;c<2;c++){double x=c&&!a.r.empty()?a.r[i]:a.l[i];int32_t q=int32_t(std::llround(std::clamp(x,-1.,1.)*8388607));w(uint32_t(q),3);}if(!f)throw std::runtime_error("Incomplete WAV write");}
+// Keep the dry duration and sync point, including for retuned samples.
+// Short asymmetric reflections taper inside the clip instead of adding a tail.
+static void finish(Audio& a, const Settings& s){
+ const double wet=std::clamp(s.space,0.,1.), pan=std::clamp(s.motion,-1.,1.);
+ if(wet>0 || pan!=0){
+  const auto left=size_t(.037*a.rate), right=size_t(.053*a.rate);
+  double lowL=0,lowR=0;
+  for(size_t i=0;i<a.size();++i){
+   const double u=double(i)/std::max<size_t>(1,a.size()-1);
+   const double balance=pan*std::sin(pi*(u-.5));
+   const double fade=wet*smooth((a.size()-1-i)/(.035*a.rate));
+   lowL+=.38*((i>=left?a.r[i-left]:0)-lowL);
+   lowR+=.38*((i>=right?a.l[i-right]:0)-lowR);
+   a.l[i]=float(a.l[i]*std::sqrt(1-balance)+.56*fade*lowL);
+   a.r[i]=float(a.r[i]*std::sqrt(1+balance)+.56*fade*lowR);
+  }
+ }
+ limit(a,s.gain);
+}
+
+// Monitor only. The reference cut and the FX anchor share one sample clock.
+Audio audition(const Audio& fx,double anchor,const Audio& before,const Audio& after){
+ auto pre=resample(before,fx.rate),post=resample(after,fx.rate);
+ auto cut=std::llround(anchor*fx.rate);
+ auto start=std::min(0LL,cut-(long long)pre.size());
+ auto end=std::max((long long)fx.size(),cut+(long long)post.size());
+ Audio mix;
+ mix.rate=fx.rate;
+ mix.l.resize(size_t(end-start));
+ mix.r.resize(mix.size());
+ auto add=[&](const Audio& a,long long offset){
+  for(size_t i=0;i<a.size();++i){
+   size_t j=size_t(offset-start)+i;
+   mix.l[j]+=a.l[i];
+   mix.r[j]+=a.r.empty()?a.l[i]:a.r[i];
+  }
+ };
+ add(pre,cut-(long long)pre.size());
+ add(post,cut);
+ add(fx,0);
+ limit(mix,1);
+ return mix;
+}
+Audio generate(const Settings& s,double rate){auto a=synth(s,rate);finish(a,s);return a;}
+Audio render(const Settings& s,const Audio& source,const Audio& pad,double rate){if(s.mode==Mode::Tune){auto a=shift(resample(source,rate),correction(endPitch(source),s.root));finish(a,s);return a;}if(s.mode!=Mode::Transition)return generate(s,rate);Settings r=s;r.mode=s.transitionType; if(r.mode==Mode::Tune||r.mode==Mode::Pad||r.mode==Mode::Transition)r.mode=Mode::Riser;Audio a=source.empty()?synth(r,rate):shift(resample(source,rate),correction(endPitch(source),s.root));Settings p=s;p.mode=Mode::Pad;Audio b=pad.empty()?synth(p,rate):resample(pad,rate);if(a.empty()||b.empty())return a; // overlap transition with pad
+ size_t overlap=std::min({a.size()/2,b.size()/2,size_t(std::max(0.,s.blend)*rate)});size_t start=a.size()-overlap;Audio o;o.rate=rate;o.l.resize(start+b.size());o.r.resize(o.l.size());for(size_t i=0;i<o.size();i++){double u=overlap?std::clamp(double(i)-start,0.,double(overlap))/overlap:1.;double ga=i<start?1:std::cos(pi*.5*u),gb=i<start?0:std::sin(pi*.5*u);size_t j=i>=start?i-start:0;for(int c=0;c<2;c++){auto& x=c?a.r:a.l;auto& y=c?b.r:b.l;auto& z=c?o.r:o.l;z[i]=float((i<x.size()?ga*x[i]:0)+(i>=start&&j<y.size()?gb*y[j]:0));}}finish(o,s);return o;}
+void writeWav(const Audio& a,const std::string& path){std::ofstream f(std::filesystem::u8path(path),std::ios::binary);if(!f)throw std::runtime_error("Cannot write WAV");auto w=[&](uint32_t x,int n){for(int i=0;i<n;i++)f.put(char((x>>(8*i))&255));};uint32_t bytes=uint32_t(a.size()*6);f.write("RIFF",4);w(36+bytes,4);f.write("WAVEfmt ",8);w(16,4);w(1,2);w(2,2);w(uint32_t(a.rate),4);w(uint32_t(a.rate)*6,4);w(6,2);w(24,2);f.write("data",4);w(bytes,4);for(size_t i=0;i<a.size();i++)for(int c=0;c<2;c++){double x=c&&!a.r.empty()?a.r[i]:a.l[i];int32_t q=int32_t(std::llround(std::clamp(x,-1.,1.)*8388607));w(uint32_t(q),3);}f.close();if(!f)throw std::runtime_error("Incomplete WAV write");}
 }

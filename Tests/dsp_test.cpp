@@ -1,4 +1,5 @@
 #include "Dsp.h"
+#include "Envelope.h"
 #include "ContextCapture.h"
 #include "Tonal.h"
 #include <cmath>
@@ -9,7 +10,42 @@ using namespace lz;
 double midi_of(double f){return 69+12*std::log2(f/440);}
 void check(bool pass,const char* s){std::cout<<(pass?"PASS ":"FAIL ")<<s<<'\n';if(!pass)throw std::runtime_error(s);}
 Audio sine(double f,double dur=1.5){Audio a;for(int i=0;i<int(a.rate*dur);i++){float v=.5f*std::sin(6.283185307179586*f*i/a.rate);a.l.push_back(v);a.r.push_back(v);}return a;}
-int main(int argc,char** argv){auto a=sine(261.625565);auto p=endPitch(a);std::cout<<p.hz<<" Hz confidence "<<p.confidence<<"\n";check(p.tonal()&&std::abs(p.hz-261.625565)<1,"C4 detection");auto sem=correction(p,7);check(std::abs(sem+5)<.05,"C to G, nearest octave");auto b=shift(a,sem);auto q=endPitch(b);std::cout<<"Shifted: "<<q.hz<<" Hz\n";check(b.size()==a.size(),"same duration");check(q.tonal()&&std::abs(q.hz-195.9977)<2,"pitch shifted to G3");auto noise=sine(100);std::mt19937 rng(1);std::uniform_real_distribution<float>d(-.5,.5);for(size_t i=0;i<noise.size();i++)noise.l[i]=noise.r[i]=d(rng);check(!endPitch(noise).tonal(),"white noise rejected");auto sweep=sine(110,2);double phase=0;for(size_t i=0;i<sweep.size();i++){double f=110*std::exp2(double(i)/(sweep.size()-1));phase+=6.283185307179586*f/sweep.rate;sweep.l[i]=sweep.r[i]=float(.5*std::sin(phase));}auto end=endPitch(sweep);std::cout<<"Sweep end estimate "<<end.hz<<" Hz\n";check(end.tonal()&&std::abs(end.hz-220)<5,"rising glissando end detection");Settings s;s.mode=Mode::Pad;s.root=7;s.chord=1;s.padSeconds=4;auto pad=generate(s);auto r=padRoot(pad);std::cout<<"Pad root "<<r.note<<" confidence "<<r.confidence<<"\n";check(r.note==7,"G minor synthesized pad root");s.mode=Mode::Transition;s.duration=3;s.blend=.7;auto tr=render(s);check(tr.size()==size_t((3+4-.7)*48000),"crossfade duration");for(float x:tr.l)if(!std::isfinite(x)||std::abs(x)>1)throw std::runtime_error("invalid sample");check(true,"finite, no clipping");s.mode=Mode::Riser;auto rise=generate(s);check(rise.size()==144000,"riser duration");auto tuned=render(Settings{Mode::Tune,7},a);check(tuned.size()==a.size(),"import tuning duration");auto before=analyzeContext(sine(261.625565)),after=analyzeContext(sine(195.9977));
+int main(int argc,char** argv){
+{
+ Envelope env;
+ Audio input{48000,std::vector<float>(881,.8f),std::vector<float>(881,-.4f)};
+ check(env.apply(input).l==input.l,"flat pencil is transparent");
+ env.stroke(880,2,0,0);
+ auto shaped=env.apply(input);
+ check(shaped.l.front()==0 && shaped.r.front()==0,"draw silence on both channels");
+ check(std::abs(shaped.l[220]-.4f)<1e-5 && std::abs(shaped.r[220]+.2f)<1e-5,"backwards stroke interpolates both channels");
+ check(shaped.l.back()>.97f && shaped.l.back()<1,"boost has a soft ceiling");
+ check(shaped.size()==input.size() && shaped.rate==input.rate,"curve preserves duration");
+ env.stroke(0,0,880,0);
+ check(env.apply(sine(220)).l==std::vector<float>(72000,0),"envelope follows clip length");
+ Settings moving;
+ moving.mode=Mode::Swoosh;
+ moving.duration=1;
+ auto dry=render(moving);
+ Settings sculpt=moving;
+ sculpt.sweep={.3,.7,.25,.5};
+ check(std::abs(sculpt.sweep.phase(.21)-.25)<1e-8 && std::abs(sculpt.sweep.phase(.475)-.75)<1e-8,"shoulders control sweep timing");
+ check(hitOffset(sculpt,2)==.6 && sculpt.sweep.phase(.3)==.5,"swoosh hit moves with crest");
+ auto shapedFx=render(sculpt);
+ check(shapedFx.size()==dry.size() && shapedFx.l!=dry.l,"sweep changes without stretching clip");
+ sculpt.sweep.colour=.1;
+ check(render(sculpt).l!=shapedFx.l,"colour changes synthesis independently of volume");
+ moving.motion=1;
+ moving.space=.7;
+ auto wet=render(moving);
+ check(wet.size()==dry.size() && wet.l!=dry.l && wet.r!=dry.r,"motion and space preserve timing");
+ check(wet.l==render(moving).l,"repeatable variations");
+ Audio one{48000,{.1f},{.1f}},two{48000,{.2f},{.2f}};
+ auto mix=audition(one,0,one,two);
+ check(mix.size()==2 && mix.l[0]==.1f && mix.l[1]==.3f,"monitor aligned at hit");
+ check(audition(one,-.5,one,two).size()==24002,"negative anchor");
+}
+auto a=sine(261.625565);auto p=endPitch(a);std::cout<<p.hz<<" Hz confidence "<<p.confidence<<"\n";check(p.tonal()&&std::abs(p.hz-261.625565)<1,"C4 detection");auto sem=correction(p,7);check(std::abs(sem+5)<.05,"C to G, nearest octave");auto b=shift(a,sem);auto q=endPitch(b);std::cout<<"Shifted: "<<q.hz<<" Hz\n";check(b.size()==a.size(),"same duration");check(q.tonal()&&std::abs(q.hz-195.9977)<2,"pitch shifted to G3");auto noise=sine(100);std::mt19937 rng(1);std::uniform_real_distribution<float>d(-.5,.5);for(size_t i=0;i<noise.size();i++)noise.l[i]=noise.r[i]=d(rng);check(!endPitch(noise).tonal(),"white noise rejected");auto sweep=sine(110,2);double phase=0;for(size_t i=0;i<sweep.size();i++){double f=110*std::exp2(double(i)/(sweep.size()-1));phase+=6.283185307179586*f/sweep.rate;sweep.l[i]=sweep.r[i]=float(.5*std::sin(phase));}auto end=endPitch(sweep);std::cout<<"Sweep end estimate "<<end.hz<<" Hz\n";check(end.tonal()&&std::abs(end.hz-220)<5,"rising glissando end detection");Settings s;s.mode=Mode::Pad;s.root=7;s.chord=1;s.padSeconds=4;auto pad=generate(s);auto r=padRoot(pad);std::cout<<"Pad root "<<r.note<<" confidence "<<r.confidence<<"\n";check(r.note==7,"G minor synthesized pad root");s.mode=Mode::Transition;s.duration=3;s.blend=.7;auto tr=render(s);check(tr.size()==size_t((3+4-.7)*48000),"crossfade duration");for(float x:tr.l)if(!std::isfinite(x)||std::abs(x)>1)throw std::runtime_error("invalid sample");check(true,"finite, no clipping");s.mode=Mode::Riser;auto rise=generate(s);check(rise.size()==144000,"riser duration");auto tuned=render(Settings{Mode::Tune,7},a);check(tuned.size()==a.size(),"import tuning duration");auto before=analyzeContext(sine(261.625565)),after=analyzeContext(sine(195.9977));
 check(before.tonal()&&before.root==0,"before context C");
 check(after.tonal()&&after.root==7,"after context G");
 check(!analyzeContext(noise).tonal(),"context rejects white noise");
