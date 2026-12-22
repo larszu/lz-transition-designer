@@ -26,7 +26,9 @@ if(LZ_BUILD_PLUGIN)
   if(APPLE)
     list(APPEND formats AU)
   endif()
-  juce_add_plugin(LZTransitionDesigner COMPANY_NAME "LZ" BUNDLE_ID "de.zumpelars.transitiondesigner" PLUGIN_MANUFACTURER_CODE Lzmd PLUGIN_CODE Lztd FORMATS ${formats} PRODUCT_NAME "LZ Transition Designer" IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE IS_MIDI_EFFECT FALSE COPY_PLUGIN_AFTER_BUILD FALSE VST3_CATEGORIES Fx)
+  juce_add_plugin(LZTransitionDesigner COMPANY_NAME "LZ" BUNDLE_ID "de.zumpelars.transitiondesigner" PLUGIN_MANUFACTURER_CODE Lzmd PLUGIN_CODE Lztd FORMATS ${formats} PRODUCT_NAME "LZ Transition Designer" IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE IS_MIDI_EFFECT FALSE COPY_PLUGIN_AFTER_BUILD FALSE VST3_CATEGORIES Fx
+    # App-Symbol der Familie (larszu/lz-icons); JUCE erzeugt daraus .icns und die .exe-Ressource
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/packaging/icon/icon.png")
   target_sources(LZTransitionDesigner PRIVATE Source/Plugin.cpp)
   target_compile_definitions(LZTransitionDesigner PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_MP3AUDIOFORMAT=1)
   target_link_libraries(LZTransitionDesigner PRIVATE lz_dsp juce::juce_audio_utils juce::juce_audio_processors juce::juce_gui_extra PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
