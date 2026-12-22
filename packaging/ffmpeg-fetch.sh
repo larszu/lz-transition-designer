@@ -18,7 +18,9 @@ get() { # target → unpacked folder
   [[ -n "$want" && "$(sha "ffmpeg/cache/$zip")" == "$want" ]] || { echo "SHA-256 $zip stimmt nicht" >&2; rm -f "ffmpeg/cache/$zip"; exit 1; }
   rm -rf "$dir"; mkdir -p "$dir"
   if command -v unzip >/dev/null; then unzip -q -o "ffmpeg/cache/$zip" -d "$dir"; else 7z x -y -o"$dir" "ffmpeg/cache/$zip" >/dev/null; fi
-  if grep -Eq -- '--enable-(gpl|nonfree|libx264|libx265)' "$dir/BUILD-INFO.txt"; then echo "$zip ist kein LGPL-Bau" >&2; exit 1; fi
+  # only the configure line: the source table names licences like "GPL (with --enable-gpl)"
+  grep -q '^configuration:' "$dir/BUILD-INFO.txt" || { echo "$zip: BUILD-INFO ohne configure-Zeile" >&2; exit 1; }
+  if grep '^configuration:' "$dir/BUILD-INFO.txt" | grep -Eq -- '--enable-(gpl|nonfree|libx264|libx265)'; then echo "$zip ist kein LGPL-Bau" >&2; exit 1; fi
 }
 for t in "$@"; do
   out="ffmpeg/$t"; rm -rf "$out"; mkdir -p "$out"
