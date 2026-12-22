@@ -4,3 +4,6 @@ JUCE/
 build-dsp/
 build*/
 Examples/*.wav
+packaging/ffmpeg/
+packaging/licenses/JUCE.md
+packaging/licenses/Signalsmith-*.txt

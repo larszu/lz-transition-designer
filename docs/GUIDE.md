@@ -34,7 +34,7 @@ Shape verändert den zeitlichen Ablauf und die Filterbewegung der synthetisierte
 Die Bedienentscheidungen orientieren sich an [Erfahrungen mit der Resolve-Soundbibliothek](https://www.reddit.com/r/davinciresolve/comments/1vpgmfg/how_to_have_media_storage_open_in_edit_page/) und den Krotos-Beispielen für [WAV-Drag-and-drop](https://krotos.studio/blog/whoosh-sound-effects-krotos-studio) und [Varianten bei gleichem Timing](https://krotos.studio/blog/premiere-plugin-getting-started).
 
 ## Schnellstart (Resolve)
-1. Release-Paket für macOS oder Windows entpacken, `install-resolve.sh` (macOS) bzw. `install-resolve.ps1` (Windows) ausführen. Benötigt ffmpeg (`brew install ffmpeg` / `winget install Gyan.FFmpeg`) und DaVinci Resolve Studio (Scripting).
+1. Installer ausführen: macOS „Plugins und Resolve installieren.pkg“ aus `LZ-Transition-Designer-macOS.dmg`, Windows `LZ-Transition-Designer-Windows-Setup.exe` mit „Resolve-Skript“. Analyseprogramm und ffmpeg (LGPL) sind dabei. Benötigt DaVinci Resolve Studio (Scripting). Aus dem Quelltext geht es weiter mit `install-resolve.sh` bzw. `install-resolve.ps1` und einem eigenen ffmpeg.
 2. In Resolve die Timeline öffnen, Playhead in die Nähe des Schnitts stellen.
 3. **Workspace › Scripts › LZ Transition Designer** öffnen, Typ und Länge wählen, **Erzeugen und platzieren**.
 4. Der Effekt liegt orange auf der Spur `LZ FX`; der Hit sitzt auf dem Schnittframe. Typ oder Länge ändern und erneut erzeugen ersetzt ihn. Verschieben, Trimmen und Blenden wie bei jedem Clip in Resolve.
