@@ -55,8 +55,12 @@ sign() { # path [extra codesign args]
 }
 notarize() { # file → true if notarized and stapled
   [[ ${#NOTARY[@]} -gt 0 ]] || return 1
-  if xcrun notarytool submit "$1" "${NOTARY[@]}" --wait --timeout 30m | tee "$WORK/notary.log" | grep -q 'status: Accepted'; then
-    xcrun stapler staple "$1"; return 0
+  # Log first, then grep: `… | tee | grep -q` closes the pipe on the first match and pipefail
+  # turned Apple's "Accepted" into a failure, so nothing was stapled (v0.7.2).
+  xcrun notarytool submit "$1" "${NOTARY[@]}" --wait --timeout 30m > "$WORK/notary.log" 2>&1 || true
+  if grep -q 'status: Accepted' "$WORK/notary.log"; then
+    xcrun stapler staple "$1" && xcrun stapler validate "$1" && return 0
+    echo "::warning::$(basename "$1") notarisiert, aber das Ticket ließ sich nicht anheften"; return 1
   fi
   echo "::warning::Notarisierung von $(basename "$1") nicht angenommen"; cat "$WORK/notary.log"; return 1
 }

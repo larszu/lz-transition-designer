@@ -8,10 +8,7 @@ LZ Transition Designer – Installation auf dem Mac
    - das Analyseprogramm lz_transition und ein ffmpeg (LGPL) für das Skript.
    Homebrew oder ein Terminal brauchst du nicht. Resolve vorher schließen.
 
-Erster Start, solange die App nicht von Apple notarisiert ist:
-macOS meldet, dass es den Entwickler nicht überprüfen kann. Dann die App in „Programme“
-mit Rechtsklick › Öffnen › Öffnen starten (beim .pkg genauso), oder unter
-Systemeinstellungen › Datenschutz & Sicherheit „Dennoch öffnen“ wählen. Danach startet sie normal.
+App, Plugins und Installer sind mit Developer ID signiert und von Apple notarisiert.
 
 Entfernen: App in den Papierkorb. Plugins und Skript liegen unter
 /Library/Audio/Plug-Ins/VST3, /Library/Audio/Plug-Ins/Components,
