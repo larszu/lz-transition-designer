@@ -1,0 +1,14 @@
+ffmpeg in LZ Transition Designer
+
+The Resolve script decodes the music of the timeline with ffmpeg 9.0.2 (build ffmpeg-9.0.2-lgpl1),
+installed next to lz_transition. It is the LGPL build of larszu/lz-scopes
+(scripts/ffmpeg-build/build.sh with LZS_FFMPEG_LICENSE=lgpl): FFmpeg + libsrt + mbedTLS + snappy
++ zlib, static, without --enable-gpl and without --enable-nonfree, no x264/x265.
+Licence: GNU Lesser General Public License version 3 or later (LGPL-3.0.txt, which adds
+permissions to GPL-3.0.txt). ffmpeg runs as a separate program; LZ Transition Designer does not
+link it, and you may replace it with your own build.
+
+Corresponding source, build script and SHA-256 checksums of every input:
+https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lgpl1
+Further licences in this folder: libsrt (MPL-2.0), mbedTLS (Apache-2.0), snappy (BSD-3-Clause),
+NVIDIA and AMD encoder headers (MIT, Windows build only), zlib, FFmpeg's LICENSE.md.

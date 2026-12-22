@@ -11,7 +11,8 @@ exactly on the cut frame. Running it again for the same cut replaces the
 previous effect, so the type and length can be changed at any time; the clip can
 be moved and trimmed on the timeline like any other.
 
-Needs: lz_transition (installed by install-resolve.sh / .ps1) and ffmpeg.
+Needs: lz_transition and ffmpeg. The installers (macOS .pkg in the DMG, Windows setup) put both
+next to each other; install-resolve.sh / .ps1 remain for builds from source.
 """
 import array
 import json
@@ -38,6 +39,8 @@ PAD_CHORDS = [("hold", "Grundakkord halten"), ("follow", "Tonart folgt der Musik
 TUNE_METHODS = [("auto", "Automatisch"), ("resolve", "Resolve-Pitch (Clip)"), ("stretch", "Signalsmith (Kopie, gleiche Länge)"), ("varispeed", "Varispeed (Kopie, wie Tonband)")]
 KEY_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "H"]
 MEASURE_SECONDS = 60.0
+FFMPEG_MISSING = ("ffmpeg fehlt – bitte den Installer erneut ausführen (macOS: „Plugins und Resolve installieren.pkg“ "
+                  "aus dem DMG, Windows: Setup mit „Resolve-Skript“)")
 FOLLOW_SECONDS = 300.0
 RATE = 48000
 CONTEXT_SECONDS = 4.0
@@ -80,6 +83,8 @@ def support_dir():
 def find_tool(name, env):
     exe = name + (".exe" if platform.system() == "Windows" else "")
     candidates = [os.environ.get(env, ""), os.path.join(support_dir(), exe)]
+    if platform.system() == "Darwin":  # installed for all users by the .pkg in the DMG
+        candidates.append(os.path.join("/Library/Application Support/LZ/TransitionDesigner", exe))
     here = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ""
     if here:
         candidates += [os.path.join(here, exe), os.path.join(here, "..", "build-dsp", exe), os.path.join(here, "..", "build", exe)]
@@ -332,7 +337,7 @@ def generate(opts, log=print):
     if not cli:
         raise RuntimeError("lz_transition fehlt – install-resolve.sh ausführen")
     if not ffmpeg:
-        raise RuntimeError("ffmpeg fehlt – macOS: brew install ffmpeg · Windows: winget install ffmpeg")
+        raise RuntimeError(FFMPEG_MISSING)
 
     fps = frame_rate(timeline)
     cuts = find_cuts(timeline, opts.get("scope", "playhead"), fps)
@@ -528,7 +533,7 @@ def _context():
     if not cli:
         raise RuntimeError("lz_transition fehlt – install-resolve.sh ausführen")
     if not ffmpeg:
-        raise RuntimeError("ffmpeg fehlt – macOS: brew install ffmpeg · Windows: winget install ffmpeg")
+        raise RuntimeError(FFMPEG_MISSING)
     return project, timeline, cli, ffmpeg
 
 

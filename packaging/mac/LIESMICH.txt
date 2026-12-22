@@ -1,0 +1,22 @@
+LZ Transition Designer – Installation auf dem Mac
+
+1. App: „LZ Transition Designer“ auf „Programme“ ziehen. Sie läuft ohne DaVinci Resolve.
+2. Plugins und Resolve (optional): „Plugins und Resolve installieren.pkg“ doppelklicken.
+   Es installiert für alle Benutzer dieses Macs
+   - das VST3- und das AU-Plugin (Fairlight, Logic, Ableton …),
+   - das Resolve-Skript (Arbeitsbereich › Skripte › LZ Transition Designer),
+   - das Analyseprogramm lz_transition und ein ffmpeg (LGPL) für das Skript.
+   Homebrew oder ein Terminal brauchst du nicht. Resolve vorher schließen.
+
+Erster Start, solange die App nicht von Apple notarisiert ist:
+macOS meldet, dass es den Entwickler nicht überprüfen kann. Dann die App in „Programme“
+mit Rechtsklick › Öffnen › Öffnen starten (beim .pkg genauso), oder unter
+Systemeinstellungen › Datenschutz & Sicherheit „Dennoch öffnen“ wählen. Danach startet sie normal.
+
+Entfernen: App in den Papierkorb. Plugins und Skript liegen unter
+/Library/Audio/Plug-Ins/VST3, /Library/Audio/Plug-Ins/Components,
+/Library/Application Support/LZ/TransitionDesigner und
+/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility.
+
+Lizenzen der Fremdbestandteile: /Library/Application Support/LZ/TransitionDesigner/Licenses
+Hilfe: https://github.com/larszu/lz-transition-designer

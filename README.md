@@ -2,7 +2,7 @@
 
 **Sounddesign für den Videoschnitt.** Forme einen Swoosh direkt in der Wellenform, hör ihn mit deiner Musik ab und setze seinen Höhepunkt auf den Bildschnitt.
 
-[**Für macOS laden**](https://github.com/larszu/lz-transition-designer/releases/latest/download/LZ-Transition-Designer-macOS.zip) · [**Für Windows laden**](https://github.com/larszu/lz-transition-designer/releases/latest/download/LZ-Transition-Designer-Windows.zip) · [Alle Releases](https://github.com/larszu/lz-transition-designer/releases) · [Anleitung](docs/GUIDE.md)
+[**Für macOS laden**](https://github.com/larszu/lz-transition-designer/releases/latest/download/LZ-Transition-Designer-macOS.dmg) · [**Für Windows laden**](https://github.com/larszu/lz-transition-designer/releases/latest/download/LZ-Transition-Designer-Windows-Setup.exe) · [Alle Releases](https://github.com/larszu/lz-transition-designer/releases) · [Anleitung](docs/GUIDE.md)
 
 [![LZ Transition Designer im Shape-Modus. Der Swoosh dauert zwei Sekunden, die gelbe Kurve erreicht ihren Höhepunkt bei 1,24 Sekunden.](docs/screenshots/shape.webp)](docs/screenshots/shape.webp)
 
@@ -11,7 +11,11 @@ Der Ton im Beispiel stammt direkt aus der abgebildeten Einstellung. Der Schnitt 
 
 ## Dein erster Übergang
 
-Entpacke das ZIP und öffne **Standalone**. Auf dem Mac kopierst du die App nach „Programme“. Unter Windows startest du `LZ Transition Designer.exe`. Die App läuft ohne DaVinci Resolve.
+Die App läuft ohne DaVinci Resolve. Homebrew, ein Terminal oder ein eigenes ffmpeg brauchst du nicht.
+
+- **Mac** (Apple-Chip und Intel): Öffne `LZ-Transition-Designer-macOS.dmg` und ziehe die App auf „Programme“. Für die Plugins (VST3, AU) und das Resolve-Skript doppelklickst du im selben Fenster **Plugins und Resolve installieren.pkg**; es fragt einmal nach dem Admin-Passwort.
+- **Windows**: Starte `LZ-Transition-Designer-Windows-Setup.exe`. Es installiert ohne Administratorrechte für dich, legt Verknüpfungen im Startmenü und auf dem Desktop an und richtet auf Wunsch das VST3-Plugin und das Resolve-Skript ein. Entfernen über Einstellungen › Apps.
+- **Noch nicht signiert**: Der Mac meldet beim ersten Start, dass er den Entwickler nicht prüfen kann. Öffne die App (und das .pkg) dann mit Rechtsklick › Öffnen › Öffnen oder wähle unter Systemeinstellungen › Datenschutz & Sicherheit „Dennoch öffnen“. Windows SmartScreen zeigt „Der Computer wurde durch Windows geschützt“: „Weitere Informationen“ › „Trotzdem ausführen“.
 
 1. Wähle **Quick presets → Fast swipe**. Mit der **Leertaste** pausierst du die Vorschau und hörst an derselben Stelle weiter.
 2. Öffne **Shape**. Ziehe den gelben Griff seitlich für das Timing und nach oben für einen helleren Klang. Mit **IN** und **OUT** formst du Anstieg und Ausklang.
@@ -29,7 +33,7 @@ Ziehe einen Song auf **Music**, stelle die Schnittzeit ein und klicke auf **Matc
 | --- | --- |
 | Einen Übergang ohne Schnittprogramm bauen | **Standalone** für macOS und Windows |
 | Eigene Samples stimmen oder den Effekt auf einer Spur hören | **VST3** für macOS und Windows oder **AU** für macOS |
-| Effekte automatisch an Schnitten oder Markern platzieren | **Resolve-Skript** für DaVinci Resolve Studio mit FFmpeg |
+| Effekte automatisch an Schnitten oder Markern platzieren | **Resolve-Skript** für DaVinci Resolve Studio (ffmpeg ist im Installer dabei) |
 
 Zum Vergleichen speicherst du einen Klang mit **Store A**, erzeugst mit **New variation** eine zweite Fassung und wechselst mit **Swap A/B** zwischen beiden. Neben Swooshes gibt es Riser, Downer, Impacts, Sub Drops, Swells, Braams, Reverse Impacts und Pads.
 
@@ -38,7 +42,7 @@ Zum Vergleichen speicherst du einen Klang mit **Store A**, erzeugst mit **New va
 - [Bedienung, Tastenkürzel und eigene Samples](docs/GUIDE.md) · [Resolve-Skript einrichten](docs/GUIDE.md#schnellstart-resolve) · [Fairlight walkthrough in English](docs/GUIDE.md#fairlight-plugin)
 - [Fehler melden oder eine Funktion vorschlagen](https://github.com/larszu/lz-transition-designer/issues) · [Weitere Software von Lars Zumpe](https://zumpelars.de/software-preview/#weitere)
 
-Die Mac-Version ist lokal signiert und nicht von Apple notarisiert. Die Windows-Version ist unsigniert. Schließe Resolve vor einem Plugin-Update. Das Skript kann vorhandene Effekte am selben Schnitt ersetzen. Sichere bei wichtigen Projekten vorher eine Kopie der Timeline.
+Solange die Signatur-Zertifikate fehlen, ist die Mac-Version nur lokal signiert und nicht von Apple notarisiert und die Windows-Version unsigniert; die Release-Pipeline signiert und notarisiert automatisch, sobald sie eingerichtet sind. Das mitgelieferte ffmpeg ist ein LGPL-Bau ohne GPL-Teile ([Quellen](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lgpl1)). Schließe Resolve vor einem Plugin-Update. Das Skript kann vorhandene Effekte am selben Schnitt ersetzen. Sichere bei wichtigen Projekten vorher eine Kopie der Timeline.
 
 <details>
 <summary><strong>Technische Hinweise und Grenzen</strong></summary>
