@@ -15,7 +15,7 @@ Die App läuft ohne DaVinci Resolve. Homebrew, ein Terminal oder ein eigenes ffm
 
 - **Mac** (Apple-Chip und Intel): Öffne `LZ-Transition-Designer-macOS.dmg` und ziehe die App auf „Programme“. Für die Plugins (VST3, AU) und das Resolve-Skript doppelklickst du im selben Fenster **Plugins und Resolve installieren.pkg**; es fragt einmal nach dem Admin-Passwort.
 - **Windows**: Starte `LZ-Transition-Designer-Windows-Setup.exe`. Es installiert ohne Administratorrechte für dich, legt Verknüpfungen im Startmenü und auf dem Desktop an und richtet auf Wunsch das VST3-Plugin und das Resolve-Skript ein. Entfernen über Einstellungen › Apps.
-- **Noch nicht signiert**: Der Mac meldet beim ersten Start, dass er den Entwickler nicht prüfen kann. Öffne die App (und das .pkg) dann mit Rechtsklick › Öffnen › Öffnen oder wähle unter Systemeinstellungen › Datenschutz & Sicherheit „Dennoch öffnen“. Windows SmartScreen zeigt „Der Computer wurde durch Windows geschützt“: „Weitere Informationen“ › „Trotzdem ausführen“.
+- **Signatur**: App, Plugins und Installer für den Mac sind mit Developer ID signiert und von Apple notarisiert, sie starten mit normalem Doppelklick. Die Windows-Version ist noch unsigniert, SmartScreen zeigt „Der Computer wurde durch Windows geschützt“: „Weitere Informationen“ › „Trotzdem ausführen“.
 
 1. Wähle **Quick presets → Fast swipe**. Mit der **Leertaste** pausierst du die Vorschau und hörst an derselben Stelle weiter.
 2. Öffne **Shape**. Ziehe den gelben Griff seitlich für das Timing und nach oben für einen helleren Klang. Mit **IN** und **OUT** formst du Anstieg und Ausklang.
@@ -42,7 +42,7 @@ Zum Vergleichen speicherst du einen Klang mit **Store A**, erzeugst mit **New va
 - [Bedienung, Tastenkürzel und eigene Samples](docs/GUIDE.md) · [Resolve-Skript einrichten](docs/GUIDE.md#schnellstart-resolve) · [Fairlight walkthrough in English](docs/GUIDE.md#fairlight-plugin)
 - [Fehler melden oder eine Funktion vorschlagen](https://github.com/larszu/lz-transition-designer/issues) · [Weitere Software von Lars Zumpe](https://zumpelars.de/software-preview/#weitere)
 
-Solange die Signatur-Zertifikate fehlen, ist die Mac-Version nur lokal signiert und nicht von Apple notarisiert und die Windows-Version unsigniert; die Release-Pipeline signiert und notarisiert automatisch, sobald sie eingerichtet sind. Das mitgelieferte ffmpeg ist ein LGPL-Bau ohne GPL-Teile ([Quellen](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lgpl1)). Schließe Resolve vor einem Plugin-Update. Das Skript kann vorhandene Effekte am selben Schnitt ersetzen. Sichere bei wichtigen Projekten vorher eine Kopie der Timeline.
+Die Release-Pipeline signiert und notarisiert die Mac-Version. Die Windows-Version signiert sie, sobald das Zertifikat dafür eingerichtet ist. Das mitgelieferte ffmpeg ist ein LGPL-Bau ohne GPL-Teile ([Quellen](https://github.com/larszu/lz-scopes/releases/tag/ffmpeg-9.0.2-lgpl1)). Schließe Resolve vor einem Plugin-Update. Das Skript kann vorhandene Effekte am selben Schnitt ersetzen. Sichere bei wichtigen Projekten vorher eine Kopie der Timeline.
 
 <details>
 <summary><strong>Technische Hinweise und Grenzen</strong></summary>
