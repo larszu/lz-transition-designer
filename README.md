@@ -65,6 +65,9 @@ cmake --build build-dsp --config Release --parallel
 ctest --test-dir build-dsp -C Release --output-on-failure
 ```
 
+Das App-Symbol liegt in `packaging/icon/` und stammt aus
+[larszu/lz-icons](https://github.com/larszu/lz-icons) – von dort kopieren, nicht neu zeichnen.
+
 Für App und Plugins unter macOS genügt `bash build-mac.sh`. Unter Windows mit installiertem Visual Studio und C++-Werkzeugen funktioniert dieser Aufruf.
 
 ```sh

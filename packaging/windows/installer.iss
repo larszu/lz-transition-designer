@@ -38,6 +38,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#Out}
 OutputBaseFilename=LZ-Transition-Designer-Windows-Setup
+; Symbol des Installers – App-Symbol der Familie (larszu/lz-icons)
+SetupIconFile=..\icon\icon.ico
 UninstallDisplayIcon={app}\LZ Transition Designer.exe
 UninstallDisplayName=LZ Transition Designer
 Compression=lzma2
