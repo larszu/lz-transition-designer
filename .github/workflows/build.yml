@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The apps take their version from CMakeLists.txt; v0.7.2 and v0.7.3 shipped as 0.7.1.
+      - name: Tag matches the app version
+        if: github.ref_type == 'tag'
+        run: |
+          v="$(sed -n 's/^project(LZTransitionDesigner VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::CMakeLists.txt says $v, tag is $GITHUB_REF_NAME"; exit 1; }
       - run: cmake -S . -B build -DLZ_BUILD_PLUGIN=OFF -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
